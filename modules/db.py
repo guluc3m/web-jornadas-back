@@ -1,3 +1,4 @@
+import re
 import sqlite3
 import sys
 
@@ -18,9 +19,9 @@ class DbHandler:
     def __init__(self, dbFilename: str):
         """
         Connects to the database and checks if required tables are created.
-        users(user_id*, email*, name)
+        users(userid*, email, name)
         events(event_id*, event_name, speaker_name, place, t_init, t_end)
-        registers(user_id*, event_id*)
+        registers(userid*, event_id*)
         """
 
         self.__dbFile = dbFilename
@@ -28,49 +29,41 @@ class DbHandler:
         self.__dbConnection = sqlite3.connect(self.__dbFile)
         self.__dbCursor = self.__dbConnection.cursor()
 
-        # Enforce foreign key constraints on registers table
+        # Enforce foreign key constraints
         self.__dbCursor.execute("PRAGMA foreign_keys = ON;")
 
         try:
             # USERS TABLE
             # --------------------------------------------------------------------------------------
             tableExists = self.__dbCursor.execute(
-                """
-                SELECT 1 FROM sqlite_master
-                WHERE type='table' AND name='?';
-                """,
-                self.__usersTable,
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;",
+                (self.__usersTable,),
             )
 
             if tableExists.fetchone() is None:
                 print("[ INFO ] USERS table not found: Created")
                 self.__dbCursor.execute(
-                    """
-                    CREATE TABLE ? (
-                        userid INTEGER,
-                        email TEXT,
-                        name TEXT NOT NULL,
-                        PRIMARY KEY (userid, email)
+                    f"""
+                    CREATE TABLE {self.__usersTable} (
+                        userid INTEGER PRIMARY KEY,
+                        email TEXT UNIQUE NOT NULL,
+                        name TEXT NOT NULL
                     );
-                    """,
-                    self.__usersTable,
+                    """
                 )
 
             # EVENTS TABLE
             # --------------------------------------------------------------------------------------
             tableExists = self.__dbCursor.execute(
-                """
-                SELECT 1 FROM sqlite_master
-                WHERE type='table' AND name='?';
-                """,
-                self.__eventsTable,
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;",
+                (self.__eventsTable,),
             )
 
             if tableExists.fetchone() is None:
                 print("[ INFO ] EVENTS table not found: Created")
                 self.__dbCursor.execute(
-                    """
-                    CREATE TABLE ? (
+                    f"""
+                    CREATE TABLE {self.__eventsTable} (
                         event_id INTEGER PRIMARY KEY,
                         event_name TEXT UNIQUE,
                         speaker_name TEXT NOT NULL,
@@ -78,38 +71,35 @@ class DbHandler:
                         t_init TEXT NOT NULL,
                         t_end TEXT NOT NULL
                     );
-                    """,
-                    self.__eventsTable,
+                    """
                 )
 
             # REGISTERS TABLE
             # --------------------------------------------------------------------------------------
             tableExists = self.__dbCursor.execute(
-                """
-                SELECT 1 FROM sqlite_master
-                WHERE type='table' AND name='?';
-                """,
-                self.__registersTable,
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;",
+                (self.__registersTable,),
             )
 
             if tableExists.fetchone() is None:
                 print("[ INFO ] REGISTERS table not found: Created")
                 self.__dbCursor.execute(
-                    """
-                    CREATE TABLE ? (
+                    f"""
+                    CREATE TABLE {self.__registersTable} (
                         userid INTEGER,
                         event_id INTEGER,
                         PRIMARY KEY (userid, event_id),
-                        FOREIGN KEY (userid) REFERENCES users(userid) ON UPDATE CASCADE,
-                        FOREIGN KEY (event_id) REFERENCES events(event_id) ON UPDATE CASCADE
+                        FOREIGN KEY (userid) REFERENCES {self.__usersTable}(userid) ON UPDATE CASCADE,
+                        FOREIGN KEY (event_id) REFERENCES {self.__eventsTable}(event_id) ON UPDATE CASCADE
                     );
-                    """,
-                    self.__registersTable,
+                    """
                 )
 
-        except sqlite3.Error:
+            self.__dbConnection.commit()
+
+        except sqlite3.Error as e:
             print(
-                "[ ERROR ] SQLITE3 error during initialization operation",
+                f"[ ERROR ] SQLITE3 error during initialization operation: {e}",
                 file=sys.stderr,
             )
 
@@ -124,56 +114,93 @@ class DbHandler:
         Registered users to event.
         """
 
-        if self.__dbCursor:
-            registeredUsersCount = self.__dbCursor.execute(
-                """
-                SELECT COUNT(*) AS reg_count
-                FROM ?
-                GROUP BY event_id
-                """,
-                self.__registersTable,
-            ).fetchone()[0]
+        if not self.__dbCursor:
+            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+            return 0
 
-            print(f"[ INFO ] Found {registeredUsersCount} users in {eventId} table")
+        try:
+            row = self.__dbCursor.execute(
+                f"""
+                SELECT COUNT(*) AS reg_count
+                FROM {self.__registersTable}
+                WHERE event_id = ?;
+                """,
+                (eventId,),
+            ).fetchone()
+
+            registeredUsersCount = row[0] if row else 0
+
+            print(
+                f"[ INFO ] Found {registeredUsersCount} users registered to event {eventId}"
+            )
 
             return registeredUsersCount
 
-        else:
-            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+        except sqlite3.Error as e:
+            print(
+                f"[ ERROR ] SQLITE3 error retrieving registered count: {e}",
+                file=sys.stderr,
+            )
             return 0
 
     def retrieve_usrs_registered(
         self, eventId: int, offset: int, numElements: int
     ) -> list[tuple[str, str]]:
         """
-        Returns all registered users of an event, ordered by register time, and returned in tuples of size
-        indexEnd - indexBegin.
+        Returns registered users of an event, ordered by userid, paginated.
 
         Parameters:
         eventId: ID of the event from which to retrieve the users.
-        offset: Users table offset.
-        indexEnd: Number of elements to read and return.
+        offset: Offset into the result set to start from.
+        numElements: Number of elements to read and return.
 
         Returns:
-        Array of tuples with the name, the email, and all events where the user is registered.
+        List of tuples (name, email) of registered users.
         """
 
-        if self.__dbCursor:
-            registeredUsersCount = self.__dbCursor.execute(
-                """
+        if not self.__dbCursor:
+            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+            return []
+
+        try:
+            result = self.__dbCursor.execute(
+                f"""
                 SELECT u.name, u.email
-                FROM ? u
-                INNER JOIN ? r ON u.userid = r.userid
+                FROM {self.__usersTable} u
+                INNER JOIN {self.__registersTable} r ON u.userid = r.userid
                 WHERE r.event_id = ?
                 ORDER BY u.userid
-                LIMIT ?, OFFSET ?;
+                LIMIT ? OFFSET ?;
                 """,
-                (self.__usersTable, self.__eventsTable, eventId, numElements, offset),
+                (eventId, numElements, offset),
             )
 
-            # TODO: Esta wea hay que probarla, no tengo ni puta idea si lo devuelve como yo quiero
-            return registeredUsersCount.fetchall()
+            return result.fetchall()
 
-        else:
-            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
-            return [("user", "user@placeholder.com")]
+        except sqlite3.Error as e:
+            print(
+                f"[ ERROR ] SQLITE3 error retrieving registered users: {e}",
+                file=sys.stderr,
+            )
+            return []
+
+    def register_usr(self, name: str, email: str, eventsIds: list[int]):
+        """
+        Gets the user we want to register, checks if he already registered
+        to any other event, and updates the registration accordingly
+
+        Parameters:
+        name: User real name
+        email: Registered user email
+        eventsIds: Array with all IDs to subscribe the user to
+        """
+
+        emailPattern = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+
+    def close(self):
+        """Commits any pending changes and closes the database connection."""
+        if self.__dbConnection:
+            self.__dbConnection.commit()
+            self.__dbConnection.close()
+            self.__dbConnection = None
+            self.__dbCursor = None
