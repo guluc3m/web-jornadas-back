@@ -197,6 +197,49 @@ class DbHandler:
 
         emailPattern = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
+        # sanity check, email format before touching the DB
+        if not emailPattern.match(email):
+            print(f"[ ERROR ] '{email}' doesn't look like a valid email address.")
+            return
+
+        try:
+            # Use INSERT OR IGNORE because the email is UNIQUE.
+            # If the user already exists, this just does nothing.
+            self.__dbCursor.execute(
+                f"INSERT OR IGNORE INTO {self.__usersTable} (email, name) VALUES (?, ?);",
+                (email, name),
+            )
+
+            # grab the userid
+            row = self.__dbCursor.execute(
+                f"SELECT userid FROM {self.__usersTable} WHERE email = ?;",
+                (email,),
+            ).fetchone()
+
+            if not row:
+                print(f"[ ERROR ] Failed to retrieve user ID for {email}")
+                return
+
+            userId = row[0]
+
+            # link the user to each event in the list
+            for eventId in eventsIds:
+                # INSERT OR IGNORE handles the case where a user tries 
+                # to register for the same event twice.
+                self.__dbCursor.execute(
+                    f"INSERT OR IGNORE INTO {self.__registersTable} (userid, event_id) VALUES (?, ?);",
+                    (userId, eventId),
+                )
+
+            # Save everything to the disk
+            self.__dbConnection.commit()
+            print(f"[ INFO ] Successfully updated registrations for: {email}")
+            # Si lees esto eres un muerdeantenas
+
+        except sqlite3.Error as e: 
+            self.__dbConnection.rollback()
+            print(f"[ ERROR ] Something went sideways while registering the user: {e}", file=sys.stderr)
+
     def close(self):
         """Commits any pending changes and closes the database connection."""
         if self.__dbConnection:
