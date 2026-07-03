@@ -4,16 +4,84 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>GUL Jornadas | API</title>
 
-        <link rel="stylesheet" href="static/style/styles.css" />
-        <script src="static/scripts/script.js"></script>
+        <link rel="stylesheet" href="static/style/stylesheet.css" />
+        <script src="static/scripts/script.js" defer></script>
     </head>
     <body>
-        <div><!-- LOGO --></div>
-        <div>
-            <ul>
-                <li>Users</li>
-                <li>Events</li>
-            </ul>
-        </div>
+        <header>
+            <div id="logo"><!-- LOGO --></div>
+            <h1>GUL Jornadas</h1>
+        </header>
+
+        <!-- Unauthorized view: shown when the session_token cookie is missing/invalid -->
+        <section id="unauthorized-view" class="hidden">
+            <h2>Access denied</h2>
+            <p>
+                No valid session token found in your cookies. Obtain access by
+                visiting <code>/token/&lt;your-token&gt;</code>, which stores the
+                token and redirects you back here.
+            </p>
+        </section>
+
+        <!-- Dashboard view: shown when the token in the cookie is valid -->
+        <section id="dashboard-view" class="hidden">
+            <nav>
+                <ul>
+                    <li><button id="tab-users" class="tab active" type="button">Users</button></li>
+                    <li><button id="tab-events" class="tab" type="button">Events</button></li>
+                </ul>
+            </nav>
+
+            <!-- USERS: register a user to one or more events -->
+            <div id="panel-users" class="panel">
+                <h2>Register user</h2>
+                <form id="register-form">
+                    <label>
+                        Name
+                        <input id="reg-name" type="text" required />
+                    </label>
+                    <label>
+                        Email
+                        <input id="reg-email" type="email" required />
+                    </label>
+                    <label>
+                        Event IDs (comma separated)
+                        <input id="reg-events" type="text" placeholder="1, 2, 3" required />
+                    </label>
+                    <button type="submit">Register</button>
+                </form>
+                <p id="register-result" class="result"></p>
+            </div>
+
+            <!-- EVENTS: look up registrations of an event -->
+            <div id="panel-events" class="panel hidden">
+                <h2>Event registrations</h2>
+                <form id="lookup-form">
+                    <label>
+                        Event ID
+                        <input id="lookup-event" type="number" min="0" required />
+                    </label>
+                    <label>
+                        Offset
+                        <input id="lookup-offset" type="number" min="0" value="0" />
+                    </label>
+                    <label>
+                        Limit
+                        <input id="lookup-limit" type="number" min="1" value="20" />
+                    </label>
+                    <button type="submit">Search</button>
+                </form>
+                <p id="lookup-count" class="result"></p>
+                <table id="lookup-table" class="hidden">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Email</th>
+                        </tr>
+                    </thead>
+                    <tbody id="lookup-rows"></tbody>
+                </table>
+            </div>
+        </section>
     </body>
 </html>
