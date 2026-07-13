@@ -1,9 +1,8 @@
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
-from fastapi.staticfiles import StaticFiles
 
 import modules.db as db
 
@@ -24,9 +23,6 @@ async def lifespan(app: FastAPI):
     # https://fastapi.tiangolo.com/advanced/events/#lifespan
     app.state.dbHandler = db.DbHandler("event.db")
 
-    # TODO: REMOVE
-    print(API_TOKEN)
-
     # https://fastapi.tiangolo.com/advanced/events/#async-context-manager
     yield
 
@@ -38,63 +34,31 @@ async def lifespan(app: FastAPI):
 
 # FastAPI object
 app = FastAPI(lifespan=lifespan)
+app.frontend(SITE_SUBADDRESS + "/api", directory="api")
+app.frontend(SITE_SUBADDRESS + "/register", directory="register")
 
 
-def _bearer_token(authorization: str | None) -> str | None:
-    """
-    Extracts the token from an 'Authorization: Bearer <token>' header value.
-    Returns None if the header is missing or not a well-formed Bearer scheme.
-    """
-    if not authorization:
-        return None
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        return None
-    return token
-
-
-def require_session(authorization: str | None = Header(default=None)):
-    """
-    Dependency used by every protected endpoint: reads the token the frontend
-    sends in the 'Authorization: Bearer <token>' header and rejects the call
-    if it does not match API_TOKEN.
-
-    https://fastapi.tiangolo.com/tutorial/dependencies/
-    https://fastapi.tiangolo.com/tutorial/header-params/
-    https://fastapi.tiangolo.com/reference/exceptions/ (HTTPException)
-    """
-    token = _bearer_token(authorization)
-
-    if not API_TOKEN or token != API_TOKEN:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing session token",
-        )
-
-
-# NOTE: declared before /token/{token} so "verify" is not captured
-# as a path parameter (routes match in declaration order)
-# https://fastapi.tiangolo.com/tutorial/path-params/#order-matters
 @app.get(SITE_SUBADDRESS + "/token/verify")
-async def verify_token(authorization: str | None = Header(default=None)):
-    """Tells the frontend whether the token it sends grants dashboard access."""
-    token = _bearer_token(authorization)
-    return {"valid": bool(API_TOKEN) and token == API_TOKEN}
+async def verify_token(request: Request):
+    """Checks for valid token stored inside browser"""
+    session_token = request.cookies.get("session_token")
+    return {"stored_token": session_token if session_token else ""}
 
 
 @app.get(SITE_SUBADDRESS + "/token/{token}")
-async def deliver_token(token: str):
-    # Entry link: hand the token to the frontend via the URL fragment, which
-    # the browser keeps client-side (never sent to the server). The dashboard
-    # JS reads it, stores it, and sends it back as an Authorization header.
-    # https://fastapi.tiangolo.com/advanced/custom-response/#redirectresponse
-    return RedirectResponse(
-        url=SITE_SUBADDRESS + "/api/#token=" + token, status_code=303
+async def deliver_token(token: str, response: Response):
+    response = RedirectResponse(url=SITE_SUBADDRESS + "/api", status_code=303)
+
+    response.set_cookie(
+        key="session_token",
+        value=token,
+        httponly=True
     )
 
+    return response
 
-@app.post(SITE_SUBADDRESS + "/api/users/register")
-async def register_user(request: Request, _: None = Depends(require_session)):
+@app.post(SITE_SUBADDRESS + "/api/events/register")
+async def register_user(request: Request):
     """
     Stores a user and their event registrations through
     DbHandler.register_usr(name, email, eventsIds).
@@ -133,10 +97,8 @@ async def register_user(request: Request, _: None = Depends(require_session)):
     return {"name": name, "email": email, "events": eventsIds}
 
 
-@app.get(SITE_SUBADDRESS + "/api/events/{event_id}/registrations/count")
-async def registered_count(
-    event_id: int, request: Request, _: None = Depends(require_session)
-):
+@app.get(SITE_SUBADDRESS + "/api/events/{event_id}/count")
+async def registered_count(event_id: int, request: Request):
     """
     Recovers the number of users registered to an event through
     DbHandler.retrieve_num_registered(eventId).
@@ -148,13 +110,10 @@ async def registered_count(
 
 
 @app.get(SITE_SUBADDRESS + "/api/events/{event_id}/registrations")
-async def registered_users(
-    event_id: int,
-    request: Request,
-    offset: int = 0,
-    limit: int = 20,
-    _: None = Depends(require_session),
-):
+async def registered_users(event_id: int,
+                           request: Request,
+                           offset: int = 0,
+                           limit: int = 20):
     """
     Recovers the paginated list of users registered to an event through
     DbHandler.retrieve_usrs_registered(eventId, offset, numElements).
@@ -168,9 +127,3 @@ async def registered_users(
         "limit": limit,
         "users": [{"name": name, "email": email} for name, email in rows],
     }
-
-
-# Landing site: serves api/index.html (and its static assets) at /api/.
-# Mounted last so the /api/... endpoints above take precedence.
-# https://fastapi.tiangolo.com/tutorial/static-files/ (app.mount + StaticFiles)
-app.mount(SITE_SUBADDRESS + "/api", StaticFiles(directory="api", html=True), name="api")

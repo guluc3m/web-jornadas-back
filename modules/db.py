@@ -197,6 +197,10 @@ class DbHandler:
 
         emailPattern = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
+        if not self.__dbCursor or not self.__dbConnection:
+            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+            return
+
         # sanity check, email format before touching the DB
         if not emailPattern.match(email):
             print(f"[ ERROR ] '{email}' doesn't look like a valid email address.")
