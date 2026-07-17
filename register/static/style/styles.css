@@ -1,0 +1,144 @@
+/************* GLOBAL *************/
+:root {
+    font-family: Geneva_9, cursive;
+}
+
+.title {
+    font-family: Chicago, cursive;
+
+    @media (max-width: 1200px) {
+        font-size: 1.3rem !important;
+    }
+
+    @media (min-width: 1200px) {
+        font-size: 1.6rem !important;
+    }
+}
+
+.title-bar,
+.separator {
+    min-width: 100%;
+}
+
+p,
+.paragraph {
+    font-family: Geneva_9, cursive;
+    font-size: 2rem !important;
+}
+
+.hidden {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+}
+
+.wb-icon {
+    width: 20px;
+    align-content: center;
+}
+
+body > div {
+    @media (max-width: 1200px) {
+        width: 90%;
+        margin: 1vh auto;
+    }
+
+    @media (min-width: 1200px) {
+        width: 80%;
+        margin: 2vh auto;
+    }
+}
+
+#main-container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 90vh;
+}
+
+/************* HEADER *************/
+#shortcuts-container-big {
+    margin: 0 auto 0 0 !important;
+    font-size: 25px;
+
+    @media (max-width: 730px) {
+        /* hidden */
+        border: 0;
+        clip: rect(0 0 0 0);
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        padding: 0;
+        position: absolute;
+        white-space: nowrap;
+        width: 1px;
+    }
+}
+
+#shortcuts-container-small {
+    margin: 0 auto 0 0 !important;
+    font-size: 180%;
+
+    @media (min-width: 730px) {
+        /* hidden */
+        border: 0;
+        clip: rect(0 0 0 0);
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        padding: 0;
+        position: absolute;
+        white-space: nowrap;
+        width: 1px;
+    }
+}
+
+#heading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+
+    margin: 2rem auto 3rem auto;
+
+    @media (max-width: 730px) {
+        margin: 0 auto 1rem auto;
+    }
+}
+
+#heading h2 {
+    font-size: 3rem;
+    margin: 12px auto 6px auto;
+}
+
+#heading h3 {
+    font-size: 3.5rem;
+    margin: 0 auto 6px auto;
+}
+
+/************* MAIN CONTENT *************/
+#content {
+    margin: 10px auto auto auto;
+}
+
+/************* FOOTER *************/
+#footer {
+    margin: 0 auto auto auto;
+}
+
+#footer .dialog-text {
+    font-size: 1.4rem !important;
+    margin-bottom: 8px !important;
+}
+
+#footer p {
+    margin: 0 auto 10px auto;
+    font-size: 1rem;
+}

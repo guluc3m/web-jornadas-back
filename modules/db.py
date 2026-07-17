@@ -63,7 +63,7 @@ class DbHandler:
                 self.__dbCursor.execute(
                     f"""
                     CREATE TABLE {self.usersTable} (
-                        userid INTEGER PRIMARY KEY,
+                        userid INTEGER PRIMARY KEY AUTOINCREMENT,
                         email TEXT UNIQUE NOT NULL,
                         name TEXT NOT NULL
                     );
@@ -82,7 +82,7 @@ class DbHandler:
                 self.__dbCursor.execute(
                     f"""
                     CREATE TABLE {self.eventsTable} (
-                        event_id INTEGER PRIMARY KEY,
+                        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                         event_name TEXT UNIQUE,
                         speaker_name TEXT NOT NULL,
                         place TEXT NOT NULL,
@@ -261,7 +261,10 @@ class DbHandler:
 
         except sqlite3.Error as e:
             self.__dbConnection.rollback()
-            print(f"[ ERROR ] Something went sideways while registering the user: {e}", file=sys.stderr)
+            print(
+                f"[ ERROR ] Something went sideways while registering the user: {e}",
+                file=sys.stderr,
+            )
 
     def retrieve_events(self) -> list[tuple[int, str, str, str, str, str]]:
         """
@@ -279,8 +282,25 @@ class DbHandler:
             result = self.__dbCursor.execute(f"SELECT * FROM {self.eventsTable}")
 
             # List comprenhension on the fetched data of the table, using the schema defined in the docstrings
-            return [(int(event_id), str(event_name), str(speaker_name), f"{t_init[:1]}:{t_init[2:]} - {t_end[:1]}:{t_end[2:]}", str(day), str(place))
-                    for (event_id, event_name, speaker_name, place, day, t_init, t_end) in result.fetchall()]
+            return [
+                (
+                    int(event_id),
+                    str(event_name),
+                    str(speaker_name),
+                    f"{t_init[:1]}:{t_init[2:]} - {t_end[:1]}:{t_end[2:]}",
+                    str(day),
+                    str(place),
+                )
+                for (
+                    event_id,
+                    event_name,
+                    speaker_name,
+                    place,
+                    day,
+                    t_init,
+                    t_end,
+                ) in result.fetchall()
+            ]
 
         except sqlite3.Error as e:
             self.__dbConnection.rollback()
@@ -297,28 +317,41 @@ class DbHandler:
             self.__dbCursor = None
 
     @staticmethod
-    def populate_table(event_id: int, event_name: str, speaker_name: str, place: str, day: str, t_init: int, t_end: int):
+    def populate_table(
+        event_id: int,
+        event_name: str,
+        speaker_name: str,
+        place: str,
+        day: str,
+        t_init: int,
+        t_end: int,
+    ):
         dbConnection = sqlite3.connect(DbHandler.dbFile)
         dbCursor = dbConnection.cursor()
 
         # Preconditions
-        if event_id > 1000 or event_id < 0 or \
-           len(event_name) > 100 or \
-           len(speaker_name) > 50 or \
-           len(place) > 15 or \
-           len(day) > 20 or \
-           t_init > 9999 or t_end > 9999:
+        if (
+            event_id > 1000
+            or event_id < 0
+            or len(event_name) > 100
+            or len(speaker_name) > 50
+            or len(place) > 15
+            or len(day) > 20
+            or t_init > 9999
+            or t_end > 9999
+        ):
             return -1
-    
+
         try:
             dbCursor.execute(
-            f"""
+                f"""
             INSERT (
                 ?, ?, ?, ?, ?, ?, ?
             ) INTO {DbHandler.eventsTable}
-            """
-            , (event_id, event_name, speaker_name, place, day, t_init, t_end))
-            
+            """,
+                (event_id, event_name, speaker_name, place, day, t_init, t_end),
+            )
+
         except sqlite3.Error as e:
             print(
                 f"[ ERROR ] SQLITE3 error during insert operation: {e}",

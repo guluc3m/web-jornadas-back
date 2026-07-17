@@ -49,13 +49,10 @@ async def verify_token(request: Request):
 async def deliver_token(token: str, response: Response):
     response = RedirectResponse(url=SITE_SUBADDRESS + "/api", status_code=303)
 
-    response.set_cookie(
-        key="session_token",
-        value=token,
-        httponly=True
-    )
+    response.set_cookie(key="session_token", value=token, httponly=True)
 
     return response
+
 
 @app.post(SITE_SUBADDRESS + "/api/events/register")
 async def register_user(request: Request):
@@ -110,10 +107,9 @@ async def registered_count(event_id: int, request: Request):
 
 
 @app.get(SITE_SUBADDRESS + "/api/events/{event_id}/registrations")
-async def registered_users(event_id: int,
-                           request: Request,
-                           offset: int = 0,
-                           limit: int = 20):
+async def registered_users(
+    event_id: int, request: Request, offset: int = 0, limit: int = 20
+):
     """
     Recovers the paginated list of users registered to an event through
     DbHandler.retrieve_usrs_registered(eventId, offset, numElements).
