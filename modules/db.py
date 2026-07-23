@@ -259,6 +259,8 @@ class DbHandler:
             print(f"[ INFO ] Successfully updated registrations for: {email}")
             # Si lees esto eres un muerdeantenas
 
+            self.__dbConnection.commit()
+
         except sqlite3.Error as e:
             self.__dbConnection.rollback()
             print(
@@ -345,10 +347,8 @@ class DbHandler:
         try:
             dbCursor.execute(
                 f"""
-            INSERT (
-                ?, ?, ?, ?, ?, ?, ?
-            ) INTO {DbHandler.eventsTable}
-            """,
+                INSERT INTO {DbHandler.eventsTable} VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
                 (event_id, event_name, speaker_name, place, day, t_init, t_end),
             )
 
@@ -359,4 +359,5 @@ class DbHandler:
             )
             return -1
 
+        dbConnection.commit()
         return 0

@@ -1,4 +1,4 @@
-#! env python3
+#! env python
 
 """
 Usage example:
@@ -33,4 +33,10 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    DbHandler.populate_table(args.event_id, args.event_name, args.speaker_name, args.place, args.day, args.t_init, args.t_end)
+    DbHandler.populate_table(int(args.event_id),
+                             args.event_name,
+                             args.speaker_name,
+                             args.place,
+                             args.day,
+                             int(args.t_init),
+                             int(args.t_end))

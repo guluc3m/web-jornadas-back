@@ -23,6 +23,18 @@ async def lifespan(app: FastAPI):
     # https://fastapi.tiangolo.com/advanced/events/#lifespan
     app.state.dbHandler = db.DbHandler("event.db")
 
+    # Save config file with the subaddress on all subaddresses
+    subaddresses = ["api", "register"]
+    config_dir = "static/js"
+
+    config_file_paths = [f"{addr}/{config_dir}/config.js" for addr in subaddresses]
+
+    for addr in config_file_paths:
+        with open(addr, "w", encoding="utf-8") as f:
+            f.write(f'window.APP_CONFIG = {{ subaddress: "{SITE_SUBADDRESS}" }};\n')
+
+        print(f"[ INFO ] Generated configs with subaddress: '{SITE_SUBADDRESS}'")
+
     # https://fastapi.tiangolo.com/advanced/events/#async-context-manager
     yield
 
@@ -123,3 +135,35 @@ async def registered_users(
         "limit": limit,
         "users": [{"name": name, "email": email} for name, email in rows],
     }
+
+@app.get(SITE_SUBADDRESS + "/api/events")
+async def get_events(request: Request):
+    """
+    Retrieves all available events from the database and formats them
+    as a JSON array for the frontend to render dynamically.
+
+    Returns: [EVENT_ID, TITLE, HOST, HOURS, DAY, PLACE]
+    """
+    events_data = request.app.state.dbHandler.retrieve_events()
+
+    # Check for the fallback error tuple defined in the DB method
+    if len(events_data) == 1 and events_data[0][0] == 0:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve events from the database."
+        )
+
+    # Map the tuples to a dictionary
+    events_json = [
+        {
+            "id": ev[0],
+            "title": ev[1],
+            "host": ev[2],
+            "hours": ev[3],
+            "day": ev[4],
+            "place": ev[5]
+        }
+        for ev in events_data
+    ]
+
+    return {"events": events_json}

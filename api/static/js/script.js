@@ -13,6 +13,8 @@
  * whose header does not match its API token.
  */
 
+const basePath = window.APP_CONFIG?.subaddress || "";
+
 const show = (el) => el.classList.remove("hidden");
 const hide = (el) => el.classList.add("hidden");
 
