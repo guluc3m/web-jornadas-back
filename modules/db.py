@@ -1,6 +1,9 @@
+import os
 import re
 import sqlite3
 import sys
+from datetime import datetime, timezone
+from shutil import copy
 
 """
 DB handler for all info stored about the event, with possible
@@ -39,6 +42,10 @@ class DbHandler:
     __dbConnection = None
     __dbCursor = None
 
+    # Kepp the count of operations, to backup the DDBB each 20 operations
+    __opCount = 0
+    __opIter = 10
+
     def __init__(self, dbFilename: str, workers: int):
         """
         Connects to the database and checks if required tables are created.
@@ -56,89 +63,64 @@ class DbHandler:
         self.__dbCursor.execute("PRAGMA foreign_keys = ON;")
         self.__dbCursor.execute("PRAGMA journal_mode=WAL;")
 
+        # Backup dir for the DDBB
+        os.mkdir("backup")
+
         try:
             # USERS TABLE
             # --------------------------------------------------------------------------------------
-            tableExists = self.__dbCursor.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;",
-                (self.usersTable,),
+            self.__dbCursor.execute(
+                f"""
+                CREATE TABLE {self.usersTable} (
+                    userid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    email TEXT UNIQUE NOT NULL,
+                    name TEXT NOT NULL
+                );
+                """
             )
-
-            if tableExists.fetchone() is None:
-                print("[ INFO ] USERS table not found: Created")
-                self.__dbCursor.execute(
-                    f"""
-                    CREATE TABLE {self.usersTable} (
-                        userid INTEGER PRIMARY KEY AUTOINCREMENT,
-                        email TEXT UNIQUE NOT NULL,
-                        name TEXT NOT NULL
-                    );
-                    """
-                )
 
             # EVENTS TABLE
             # --------------------------------------------------------------------------------------
-            tableExists = self.__dbCursor.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;",
-                (self.eventsTable,),
+            self.__dbCursor.execute(
+                f"""
+                CREATE TABLE {self.eventsTable} (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_name TEXT UNIQUE,
+                    speaker_name TEXT NOT NULL,
+                    place TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    t_init TEXT NOT NULL,
+                    t_end TEXT NOT NULL
+                );
+                """
             )
-
-            if tableExists.fetchone() is None:
-                print("[ INFO ] EVENTS table not found: Created")
-                self.__dbCursor.execute(
-                    f"""
-                    CREATE TABLE {self.eventsTable} (
-                        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        event_name TEXT UNIQUE,
-                        speaker_name TEXT NOT NULL,
-                        place TEXT NOT NULL,
-                        day TEXT NOT NULL,
-                        t_init TEXT NOT NULL,
-                        t_end TEXT NOT NULL
-                    );
-                    """
-                )
 
             # REGISTERS TABLE
             # --------------------------------------------------------------------------------------
-            tableExists = self.__dbCursor.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;",
-                (self.registersTable,),
+            self.__dbCursor.execute(
+                f"""
+                CREATE TABLE {self.registersTable} (
+                    userid INTEGER,
+                    event_id INTEGER,
+                    PRIMARY KEY (userid, event_id),
+                    FOREIGN KEY (userid) REFERENCES {self.usersTable}(userid) ON UPDATE CASCADE,
+                    FOREIGN KEY (event_id) REFERENCES {self.eventsTable}(event_id) ON UPDATE CASCADE
+                );
+                """
             )
-
-            if tableExists.fetchone() is None:
-                print("[ INFO ] REGISTERS table not found: Created")
-                self.__dbCursor.execute(
-                    f"""
-                    CREATE TABLE {self.registersTable} (
-                        userid INTEGER,
-                        event_id INTEGER,
-                        PRIMARY KEY (userid, event_id),
-                        FOREIGN KEY (userid) REFERENCES {self.usersTable}(userid) ON UPDATE CASCADE,
-                        FOREIGN KEY (event_id) REFERENCES {self.eventsTable}(event_id) ON UPDATE CASCADE
-                    );
-                    """
-                )
 
             # SYSTEM STATE TABLE
             # --------------------------------------------------------------------------------------
-            tableExists = self.__dbCursor.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;",
-                (self.stateTable,),
-            )
-
-            if tableExists.fetchone() is None:
-                print("[ INFO ] STATE table not found: Created")
-                self.__dbCursor.execute(
-                    f"""
-                    CREATE TABLE IF NOT EXISTS {self.registersTable} (
-                        key TEXT PRIMARY KEY,
-                        value INTEGER
-                    );
-                    """
-                )
             self.__dbCursor.execute(
-                "INSERT OR REPLACE INTO system_state (key, value) VALUES ('workers', ?);",
+                f"""
+                CREATE TABLE IF NOT EXISTS {self.stateTable} (
+                    key TEXT PRIMARY KEY,
+                    value INTEGER
+                );
+                """
+            )
+            self.__dbCursor.execute(
+                f"INSERT OR REPLACE INTO {self.stateTable} (key, value) VALUES ('workers', ?);",
                 (workers,))
 
             self.__dbConnection.commit()
@@ -159,7 +141,7 @@ class DbHandler:
         Returns:
         Registered users to event.
         """
-        self.acquire_worker()
+        if not self.acquire_worker(): return 0
 
         if not self.__dbCursor:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -207,7 +189,7 @@ class DbHandler:
         Returns:
         List of tuples (name, email) of registered users.
         """
-        self.acquire_worker()
+        if not self.acquire_worker(): return [("", "")]
 
         if not self.__dbCursor:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -248,7 +230,7 @@ class DbHandler:
         email: Registered user email
         eventsIds: Array with all IDs to subscribe the user to
         """
-        self.acquire_worker()
+        if not self.acquire_worker(): return
 
         emailPattern = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
@@ -314,7 +296,7 @@ class DbHandler:
         Returns:
         List with all events in tuples with the following order: [EVENT_ID, TITLE, HOST, HOURS, DAY, PLACE]
         """
-        self.acquire_worker()
+        if not self.acquire_worker(): return [(0, "", "", "", "", "")]
 
         if not self.__dbCursor or not self.__dbConnection:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -363,11 +345,23 @@ class DbHandler:
 
     def acquire_worker(self) -> bool:
         """
+        Acquires one of the free workers, whose value is stored in the DDBB
+
+        Returns:
+        - True if free
+        - False if all occupied
         """
 
         if not self.__dbCursor or not self.__dbConnection:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
             return False
+
+        # Check atribute for backup creation
+        if self.__opCount % self.__opIter == 0:
+            copy(f"./{self.dbFile}", f"./backup/{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}.db")
+            self.__opCount %= self.__opIter
+        else:
+            self.__opCount += 1
 
         self.__dbCursor.execute(
             f"""
@@ -381,6 +375,10 @@ class DbHandler:
 
     def release_worker(self) -> bool:
         """
+        Releases one of the occupied workers, whose value is stored in the DDBB
+
+        Returns:
+        - True
         """
 
         if not self.__dbCursor or not self.__dbConnection:

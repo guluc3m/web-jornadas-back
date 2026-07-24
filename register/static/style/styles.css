@@ -86,6 +86,8 @@ body > div {
 
 .field-row {
     font-family: Geneva_9, cursive;
+    display: flex;
+    margin: auto !important;
 }
 
 .field-row label {
@@ -125,7 +127,6 @@ body > div {
 .event-card {
     padding: 10px;
     display: flex;
-    align-items: flex-start;
     box-sizing: border-box;
 }
 
