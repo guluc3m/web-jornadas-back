@@ -4,14 +4,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 
-import modules.db as db
+from modules import db
 
 # Subaddress must be defined in the format <ADDRESS></SUBADDRESS>
 # gul.uc3m.es</jornadas>
 SITE_SUBADDRESS = os.environ.get("GUL_SUBADDRESS", "")
-
 # Token that grants access to the dashboard API protected endpoint
 API_TOKEN = os.environ.get("GUL_API_TOKEN", "")
+# Max workers for the backend API
+API_WORKERS = int(os.environ.get("MAX_WORKERS", "100"))
 
 
 @asynccontextmanager
@@ -21,7 +22,7 @@ async def lifespan(app: FastAPI):
     # DB handler object, kept on app.state so endpoints can reach it
     # through request.app.state
     # https://fastapi.tiangolo.com/advanced/events/#lifespan
-    app.state.dbHandler = db.DbHandler("event.db")
+    app.state.dbHandler = db.DbHandler("event.db", API_WORKERS)
 
     # Save config file with the subaddress on all subaddresses
     subaddresses = ["api", "register"]
@@ -54,13 +55,13 @@ app.frontend(SITE_SUBADDRESS + "/register", directory="register")
 async def verify_token(request: Request):
     """Checks for valid token stored inside browser"""
     session_token = request.cookies.get("session_token")
+
     return {"stored_token": session_token if session_token else ""}
 
 
 @app.get(SITE_SUBADDRESS + "/token/{token}")
 async def deliver_token(token: str, response: Response):
     response = RedirectResponse(url=SITE_SUBADDRESS + "/api", status_code=303)
-
     response.set_cookie(key="session_token", value=token, httponly=True)
 
     return response
@@ -136,6 +137,7 @@ async def registered_users(
         "users": [{"name": name, "email": email} for name, email in rows],
     }
 
+
 @app.get(SITE_SUBADDRESS + "/api/events")
 async def get_events(request: Request):
     """
@@ -150,7 +152,7 @@ async def get_events(request: Request):
     if len(events_data) == 1 and events_data[0][0] == 0:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to retrieve events from the database."
+            detail="Failed to retrieve events from the database.",
         )
 
     # Map the tuples to a dictionary
@@ -161,7 +163,7 @@ async def get_events(request: Request):
             "host": ev[2],
             "hours": ev[3],
             "day": ev[4],
-            "place": ev[5]
+            "place": ev[5],
         }
         for ev in events_data
     ]

@@ -23,6 +23,10 @@ Events Table
 Registers Table (Many-to-Many Join Table)
   - userid (INTEGER, PRIMARY KEY) - Foreign key linking to Users (`ON UPDATE CASCADE`).
   - event_id (INTEGER, PRIMARY KEY) - Foreign key linking to Events (`ON UPDATE CASCADE`).
+
+System state Table
+  - key (TEXT, PRIMARY KEY) - Key of the value to share across processes on the backend
+  - value (INTEGER) - Value of said key
 """
 
 
@@ -31,10 +35,11 @@ class DbHandler:
     usersTable = "users"
     eventsTable = "events"
     registersTable = "registers"
+    stateTable = "state"
     __dbConnection = None
     __dbCursor = None
 
-    def __init__(self, dbFilename: str):
+    def __init__(self, dbFilename: str, workers: int):
         """
         Connects to the database and checks if required tables are created.
         users(userid*, email, name)
@@ -49,6 +54,7 @@ class DbHandler:
 
         # Enforce foreign key constraints
         self.__dbCursor.execute("PRAGMA foreign_keys = ON;")
+        self.__dbCursor.execute("PRAGMA journal_mode=WAL;")
 
         try:
             # USERS TABLE
@@ -114,6 +120,27 @@ class DbHandler:
                     """
                 )
 
+            # SYSTEM STATE TABLE
+            # --------------------------------------------------------------------------------------
+            tableExists = self.__dbCursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;",
+                (self.stateTable,),
+            )
+
+            if tableExists.fetchone() is None:
+                print("[ INFO ] STATE table not found: Created")
+                self.__dbCursor.execute(
+                    f"""
+                    CREATE TABLE IF NOT EXISTS {self.registersTable} (
+                        key TEXT PRIMARY KEY,
+                        value INTEGER
+                    );
+                    """
+                )
+            self.__dbCursor.execute(
+                "INSERT OR REPLACE INTO system_state (key, value) VALUES ('workers', ?);",
+                (workers,))
+
             self.__dbConnection.commit()
 
         except sqlite3.Error as e:
@@ -132,6 +159,7 @@ class DbHandler:
         Returns:
         Registered users to event.
         """
+        self.acquire_worker()
 
         if not self.__dbCursor:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -162,6 +190,9 @@ class DbHandler:
             )
             return 0
 
+        finally:
+            self.release_worker()
+
     def retrieve_usrs_registered(
         self, eventId: int, offset: int, numElements: int
     ) -> list[tuple[str, str]]:
@@ -176,6 +207,7 @@ class DbHandler:
         Returns:
         List of tuples (name, email) of registered users.
         """
+        self.acquire_worker()
 
         if not self.__dbCursor:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -203,6 +235,9 @@ class DbHandler:
             )
             return []
 
+        finally:
+            self.release_worker()
+
     def register_usr(self, name: str, email: str, eventsIds: list[int]):
         """
         Gets the user we want to register, checks if he already registered
@@ -213,6 +248,7 @@ class DbHandler:
         email: Registered user email
         eventsIds: Array with all IDs to subscribe the user to
         """
+        self.acquire_worker()
 
         emailPattern = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
@@ -268,6 +304,9 @@ class DbHandler:
                 file=sys.stderr,
             )
 
+        finally:
+            self.release_worker()
+
     def retrieve_events(self) -> list[tuple[int, str, str, str, str, str]]:
         """
         Returns a list with all events available.
@@ -275,6 +314,7 @@ class DbHandler:
         Returns:
         List with all events in tuples with the following order: [EVENT_ID, TITLE, HOST, HOURS, DAY, PLACE]
         """
+        self.acquire_worker()
 
         if not self.__dbCursor or not self.__dbConnection:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -310,6 +350,9 @@ class DbHandler:
 
             return [(0, "", "", "", "", "")]
 
+        finally:
+            self.release_worker()
+
     def close(self):
         """Commits any pending changes and closes the database connection."""
         if self.__dbConnection:
@@ -317,6 +360,38 @@ class DbHandler:
             self.__dbConnection.close()
             self.__dbConnection = None
             self.__dbCursor = None
+
+    def acquire_worker(self) -> bool:
+        """
+        """
+
+        if not self.__dbCursor or not self.__dbConnection:
+            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+            return False
+
+        self.__dbCursor.execute(
+            f"""
+            UPDATE {self.stateTable}
+            SET value = value - 1
+            WHERE key = 'workers' AND value > 0;
+            """
+        )
+
+        return self.__dbCursor.rowcount != 0
+
+    def release_worker(self) -> bool:
+        """
+        """
+
+        if not self.__dbCursor or not self.__dbConnection:
+            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+            return False
+
+        self.__dbCursor.execute(
+            f"UPDATE {self.stateTable} SET value = value + 1 WHERE key = 'workers';"
+        )
+
+        return True
 
     @staticmethod
     def populate_table(
