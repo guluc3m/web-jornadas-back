@@ -58,12 +58,6 @@ body > div {
 }
 
 /*** BODY ***/
-#top-controls {
-    display: flex;
-    justify-content: flex-end;
-    width: 100%;
-}
-
 #heading h2, #heading h3{
     display: flex;
     margin: 20px auto;
@@ -80,14 +74,17 @@ body > div {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    width: 80%;
-    margin: 0 auto 30px auto;
+    width: 100%;
+    margin: 0 auto 40px !important;
 }
 
 .field-row {
     font-family: Geneva_9, cursive;
     display: flex;
-    margin: auto !important;
+    width: 100%;
+    margin: 0 !important;
+    align-items: center;
+    justify-content: center;
 }
 
 .field-row label {
@@ -96,7 +93,7 @@ body > div {
 }
 
 .field-row input {
-    width: 100%;
+    width: 60%;
 }
 
 /* Events */
@@ -117,17 +114,13 @@ body > div {
     .events-grid {
         grid-template-columns: 1fr;
     }
-
-    .form-inputs,
-    #events-window {
-        width: 100% !important;
-    }
 }
 
 .event-card {
     padding: 10px;
     display: flex;
     box-sizing: border-box;
+    max-width: 80vw !important;
 }
 
 .event-title {
@@ -158,6 +151,7 @@ body > div {
 #btn-submit {
     font-size: 1.5rem;
     padding: 10px 30px;
+    margin: 30px auto;
 }
 
 /*** FOOTER ***/

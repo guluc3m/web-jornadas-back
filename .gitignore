@@ -1,5 +1,6 @@
 # Custom
 *.db*
+backup
 
 # ---> Python
 # Byte-compiled / optimized / DLL files
