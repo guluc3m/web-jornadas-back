@@ -1,7 +1,8 @@
 import os
 from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import Cookie, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 
 from modules import db
@@ -108,20 +109,28 @@ async def register_user(request: Request):
 
 
 @app.get(SITE_SUBADDRESS + "/api/events/{event_id}/count")
-async def registered_count(event_id: int, request: Request):
+async def registered_count(
+    request: Request, event_id: int, session_token: Annotated[str | None, Cookie()] = None
+):
     """
     Recovers the number of users registered to an event through
     DbHandler.retrieve_num_registered(eventId).
 
     https://fastapi.tiangolo.com/tutorial/path-params/
     """
+    if session_token != API_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid session token.",
+        )
+
     count = request.app.state.dbHandler.retrieve_num_registered(event_id)
     return {"event_id": event_id, "registered": count}
 
 
-@app.get(SITE_SUBADDRESS + "/api/events/{event_id}/registrations")
+@app.get(SITE_SUBADDRESS + "/api/events/{event_id}/registrations/{offset}/{limit}")
 async def registered_users(
-    event_id: int, request: Request, offset: int = 0, limit: int = 20
+    request: Request, event_id: int, offset: int = 0, limit: int = 10, session_token: Annotated[str | None, Cookie()] = None
 ):
     """
     Recovers the paginated list of users registered to an event through
@@ -129,6 +138,12 @@ async def registered_users(
 
     https://fastapi.tiangolo.com/tutorial/query-params/
     """
+    if session_token != API_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid session token.",
+    )
+
     rows = request.app.state.dbHandler.retrieve_usrs_registered(event_id, offset, limit)
     return {
         "event_id": event_id,

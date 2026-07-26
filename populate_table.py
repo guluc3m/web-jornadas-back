@@ -12,15 +12,14 @@ Usage example:
                     --t_end "1500"
 """
 
-import sqlite3
-import sys
 import argparse
 
 from modules.db import DbHandler
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        prog="table_pop_jornadas", description="Table population with events info Jornadas Técnicas"
+        prog="table_pop_jornadas",
+        description="Table population with events info Jornadas Técnicas",
     )
 
     parser.add_argument("--event_id")
@@ -33,10 +32,12 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    DbHandler.populate_table(int(args.event_id),
-                             args.event_name,
-                             args.speaker_name,
-                             args.place,
-                             args.day,
-                             int(args.t_init),
-                             int(args.t_end))
+    DbHandler.populate_table(
+        int(args.event_id),
+        args.event_name,
+        args.speaker_name,
+        args.place,
+        args.day,
+        int(args.t_init),
+        int(args.t_end),
+    )
