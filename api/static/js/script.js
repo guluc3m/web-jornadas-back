@@ -17,38 +17,21 @@ const basePath = window.APP_CONFIG?.subaddress || "";
 
 const show = (el) => el.classList.remove("hidden");
 const hide = (el) => el.classList.add("hidden");
+const get  = (id) => document.getElementById(id);
 
-const $ = (id) => document.getElementById(id);
-
-/* ------------------------------------------------------------------ */
-/* Session handling                                                    */
-/* ------------------------------------------------------------------ */
-
-const TOKEN_KEY = "session_token";
-
-function captureTokenFromUrl() {
-    // The entry link /token/<token> redirects here with "#token=<token>".
-    // Store it and strip it from the URL so it does not linger in history.
-    const match = window.location.hash.match(/token=([^&]+)/);
-    if (match) {
-        localStorage.setItem(TOKEN_KEY, decodeURIComponent(match[1]));
-        history.replaceState(null, "", window.location.pathname + window.location.search);
-    }
-}
-
-const getToken = () => localStorage.getItem(TOKEN_KEY) || "";
-
-function authHeaders(extra = {}) {
-    const token = getToken();
-    return token ? { ...extra, Authorization: "Bearer " + token } : extra;
-}
+const TOKEN_KEY = cookieStore.getItem("session_token") || "";
 
 async function checkSession() {
-    // Every protected fetch must carry the token; the backend verifies it.
+    // Every protected fetch must carry the token. The backend verifies it.
     try {
-        const res = await fetch("../token/verify", { headers: authHeaders() });
+        const res = await fetch(
+          "../token/verify", {
+            headers: { Authorization: `Bearer ${access_token}` }
+          }
+        );
+
         const data = await res.json();
-        return Boolean(data.valid);
+        return Boolean(data.valid_token);
     } catch (err) {
         console.error("Token verification failed:", err);
         return false;
@@ -61,10 +44,10 @@ async function checkSession() {
 
 async function registerUser(event) {
     event.preventDefault();
-    const result = $("register-result");
+    const result = get("register-result");
     result.textContent = "";
 
-    const events = $("reg-events")
+    const events = get("reg-events")
         .value.split(",")
         .map((part) => part.trim())
         .filter((part) => part.length > 0)
@@ -80,8 +63,8 @@ async function registerUser(event) {
             method: "POST",
             headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({
-                name: $("reg-name").value.trim(),
-                email: $("reg-email").value.trim(),
+                name: get("reg-name").value.trim(),
+                email: get("reg-email").value.trim(),
                 events: events,
             }),
         });
@@ -97,7 +80,7 @@ async function registerUser(event) {
         const data = await res.json();
         result.textContent =
             "Registered " + data.email + " to events [" + data.events.join(", ") + "]";
-        $("register-form").reset();
+        get("register-form").reset();
     } catch (err) {
         result.textContent = "Request failed: " + err;
     }
@@ -109,16 +92,16 @@ async function registerUser(event) {
 
 async function lookupEvent(event) {
     event.preventDefault();
-    const countEl = $("lookup-count");
-    const table = $("lookup-table");
-    const rows = $("lookup-rows");
+    const countEl = get("lookup-count");
+    const table = get("lookup-table");
+    const rows = get("lookup-rows");
     countEl.textContent = "";
     rows.innerHTML = "";
     hide(table);
 
-    const eventId = $("lookup-event").value;
-    const offset = $("lookup-offset").value || 0;
-    const limit = $("lookup-limit").value || 20;
+    const eventId = get("lookup-event").value;
+    const offset = get("lookup-offset").value || 0;
+    const limit = get("lookup-limit").value || 20;
 
     try {
         const [countRes, listRes] = await Promise.all([
@@ -164,16 +147,16 @@ async function lookupEvent(event) {
 
 function handleExpiredSession() {
     localStorage.removeItem(TOKEN_KEY);
-    hide($("dashboard-view"));
-    show($("unauthorized-view"));
+    hide(get("dashboard-view"));
+    show(get("unauthorized-view"));
 }
 
 function switchTab(activeTab) {
     const users = activeTab === "users";
-    $("tab-users").classList.toggle("active", users);
-    $("tab-events").classList.toggle("active", !users);
-    (users ? show : hide)($("panel-users"));
-    (users ? hide : show)($("panel-events"));
+    get("tab-users").classList.toggle("active", users);
+    get("tab-events").classList.toggle("active", !users);
+    (users ? show : hide)(get("panel-users"));
+    (users ? hide : show)(get("panel-events"));
 }
 
 /* ------------------------------------------------------------------ */
@@ -181,18 +164,18 @@ function switchTab(activeTab) {
 /* ------------------------------------------------------------------ */
 
 document.addEventListener("DOMContentLoaded", async () => {
-    $("register-form").addEventListener("submit", registerUser);
-    $("lookup-form").addEventListener("submit", lookupEvent);
-    $("tab-users").addEventListener("click", () => switchTab("users"));
-    $("tab-events").addEventListener("click", () => switchTab("events"));
+    get("register-form").addEventListener("submit", registerUser);
+    get("lookup-form").addEventListener("submit", lookupEvent);
+    get("tab-users").addEventListener("click", () => switchTab("users"));
+    get("tab-events").addEventListener("click", () => switchTab("events"));
 
     // Pick up a token handed over by the /token/<token> entry link, if any
     captureTokenFromUrl();
 
     // Straight to the dashboard when localStorage already holds a valid token
     if (await checkSession()) {
-        show($("dashboard-view"));
+        show(get("dashboard-view"));
     } else {
-        show($("unauthorized-view"));
+        show(get("unauthorized-view"));
     }
 });

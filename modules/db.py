@@ -64,7 +64,7 @@ class DbHandler:
         self.__dbCursor.execute("PRAGMA journal_mode=WAL;")
 
         # Backup dir for the DDBB
-        os.mkdir("backup")
+        os.makedirs("backup", exist_ok=True)
 
         try:
             # USERS TABLE
@@ -121,7 +121,8 @@ class DbHandler:
             )
             self.__dbCursor.execute(
                 f"INSERT OR REPLACE INTO {self.stateTable} (key, value) VALUES ('workers', ?);",
-                (workers,))
+                (workers,),
+            )
 
             self.__dbConnection.commit()
 
@@ -141,7 +142,8 @@ class DbHandler:
         Returns:
         Registered users to event.
         """
-        if not self.acquire_worker(): return 0
+        if not self.acquire_worker():
+            return 0
 
         if not self.__dbCursor:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -189,7 +191,8 @@ class DbHandler:
         Returns:
         List of tuples (name, email) of registered users.
         """
-        if not self.acquire_worker(): return [("", "")]
+        if not self.acquire_worker():
+            return [("", "")]
 
         if not self.__dbCursor:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -230,7 +233,8 @@ class DbHandler:
         email: Registered user email
         eventsIds: Array with all IDs to subscribe the user to
         """
-        if not self.acquire_worker(): return
+        if not self.acquire_worker():
+            return
 
         emailPattern = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
@@ -296,7 +300,8 @@ class DbHandler:
         Returns:
         List with all events in tuples with the following order: [EVENT_ID, TITLE, HOST, HOURS, DAY, PLACE]
         """
-        if not self.acquire_worker(): return [(0, "", "", "", "", "")]
+        if not self.acquire_worker():
+            return [(0, "", "", "", "", "")]
 
         if not self.__dbCursor or not self.__dbConnection:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -358,7 +363,10 @@ class DbHandler:
 
         # Check atribute for backup creation
         if self.__opCount % self.__opIter == 0:
-            copy(f"./{self.dbFile}", f"./backup/{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}.db")
+            copy(
+                f"./{self.dbFile}",
+                f"./backup/{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}.db",
+            )
             self.__opCount %= self.__opIter
         else:
             self.__opCount += 1

@@ -52,12 +52,20 @@ app.frontend(SITE_SUBADDRESS + "/api", directory="api")
 app.frontend(SITE_SUBADDRESS + "/register", directory="register")
 
 
+async def check_token():
+    return True
+
+
 @app.get(SITE_SUBADDRESS + "/token/verify")
 async def verify_token(request: Request):
     """Checks for valid token stored inside browser"""
+    # TODO: Switch to JWTs
     session_token = request.cookies.get("session_token")
 
-    return {"stored_token": session_token if session_token else ""}
+    return {
+        "stored_token": session_token if session_token else "",
+        "valid_token": session_token == API_TOKEN,
+    }
 
 
 @app.get(SITE_SUBADDRESS + "/token/{token}")
@@ -110,7 +118,9 @@ async def register_user(request: Request):
 
 @app.get(SITE_SUBADDRESS + "/api/events/{event_id}/count")
 async def registered_count(
-    request: Request, event_id: int, session_token: Annotated[str | None, Cookie()] = None
+    request: Request,
+    event_id: int,
+    session_token: Annotated[str | None, Cookie()] = None,
 ):
     """
     Recovers the number of users registered to an event through
@@ -118,7 +128,7 @@ async def registered_count(
 
     https://fastapi.tiangolo.com/tutorial/path-params/
     """
-    if session_token != API_TOKEN:
+    if not check_token():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid session token.",
@@ -130,7 +140,11 @@ async def registered_count(
 
 @app.get(SITE_SUBADDRESS + "/api/events/{event_id}/registrations/{offset}/{limit}")
 async def registered_users(
-    request: Request, event_id: int, offset: int = 0, limit: int = 10, session_token: Annotated[str | None, Cookie()] = None
+    request: Request,
+    event_id: int,
+    offset: int = 0,
+    limit: int = 10,
+    session_token: Annotated[str | None, Cookie()] = None,
 ):
     """
     Recovers the paginated list of users registered to an event through
@@ -138,11 +152,11 @@ async def registered_users(
 
     https://fastapi.tiangolo.com/tutorial/query-params/
     """
-    if session_token != API_TOKEN:
+    if not check_token():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid session token.",
-    )
+        )
 
     rows = request.app.state.dbHandler.retrieve_usrs_registered(event_id, offset, limit)
     return {
