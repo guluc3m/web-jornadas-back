@@ -2,10 +2,15 @@ import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+import uvicorn
 from fastapi import Cookie, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 
-from modules import db
+from .modules import db
+
+
+def run_project():
+    uvicorn.run("main.main:app", host="0.0.0.0", port=8000, reload=True)
 
 # Subaddress must be defined in the format <ADDRESS></SUBADDRESS>
 # gul.uc3m.es</jornadas>
@@ -105,7 +110,7 @@ async def register_user(request: Request):
 
     try:
         eventsIds = [int(eventId) for eventId in events]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="'events' must be a list of integer event IDs",

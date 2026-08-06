@@ -1,0 +1,25 @@
+[project]
+name = "jornadas-back"
+version = "0.1.0"
+description = "Grupo de Usuarios de Linux UC3M Jornadas Técnicas backend para el registro de usuarios a los distintos eventos."
+authors = [
+    { name = "Jorge Adrian Saghin Dudulea", email = "zanajorgesaghin@gmail.com" },
+]
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi[standard]>=0.141.1",
+    "uvicorn>=0.52.1",
+]
+
+[project.scripts]
+# App deploy runner
+start = "main.main:run_project"
+# Populate db with current info
+populate = "main.populate_table:populate_curr_info"
+
+[tool.uv]
+package = true
+
+[tool.setuptools.packages.find]
+where = ["src"]

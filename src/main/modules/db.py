@@ -71,7 +71,7 @@ class DbHandler:
             # --------------------------------------------------------------------------------------
             self.__dbCursor.execute(
                 f"""
-                CREATE TABLE {self.usersTable} (
+                CREATE TABLE IF NOT EXISTS {self.usersTable} (
                     userid INTEGER PRIMARY KEY AUTOINCREMENT,
                     email TEXT UNIQUE NOT NULL,
                     name TEXT NOT NULL
@@ -83,7 +83,7 @@ class DbHandler:
             # --------------------------------------------------------------------------------------
             self.__dbCursor.execute(
                 f"""
-                CREATE TABLE {self.eventsTable} (
+                CREATE TABLE IF NOT EXISTS {self.eventsTable} (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     event_name TEXT UNIQUE,
                     speaker_name TEXT NOT NULL,
@@ -99,7 +99,7 @@ class DbHandler:
             # --------------------------------------------------------------------------------------
             self.__dbCursor.execute(
                 f"""
-                CREATE TABLE {self.registersTable} (
+                CREATE TABLE IF NOT EXISTS {self.registersTable} (
                     userid INTEGER,
                     event_id INTEGER,
                     PRIMARY KEY (userid, event_id),
@@ -428,7 +428,7 @@ class DbHandler:
         try:
             dbCursor.execute(
                 f"""
-                INSERT INTO {DbHandler.eventsTable} VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO {DbHandler.eventsTable} VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (event_id, event_name, speaker_name, place, day, t_init, t_end),
             )
