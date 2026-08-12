@@ -52,16 +52,16 @@ async def lifespan(app: FastAPI):
 
 
 # FastAPI object
-app = FastAPI(lifespan=lifespan)
-app.frontend(SITE_SUBADDRESS + "/api", directory="api")
-app.frontend(SITE_SUBADDRESS + "/register", directory="register")
+app = FastAPI(lifespan=lifespan, root_path=SITE_SUBADDRESS)
+app.frontend("/api", directory="api")
+app.frontend("/register", directory="register")
 
 
 async def check_token():
     return True
 
 
-@app.get(SITE_SUBADDRESS + "/token/verify")
+@app.get("/token/verify")
 async def verify_token(request: Request):
     """Checks for valid token stored inside browser"""
     # TODO: Switch to JWTs
@@ -73,15 +73,15 @@ async def verify_token(request: Request):
     }
 
 
-@app.get(SITE_SUBADDRESS + "/token/{token}")
+@app.get("/token/{token}")
 async def deliver_token(token: str, response: Response):
-    response = RedirectResponse(url=SITE_SUBADDRESS + "/api", status_code=303)
+    response = RedirectResponse(url="/api", status_code=303)
     response.set_cookie(key="session_token", value=token, httponly=True)
 
     return response
 
 
-@app.post(SITE_SUBADDRESS + "/api/events/register")
+@app.post("/api/events/register")
 async def register_user(request: Request):
     """
     Stores a user and their event registrations through
@@ -121,7 +121,7 @@ async def register_user(request: Request):
     return {"name": name, "email": email, "events": eventsIds}
 
 
-@app.get(SITE_SUBADDRESS + "/api/events/{event_id}/count")
+@app.get("/api/events/{event_id}/count")
 async def registered_count(
     request: Request,
     event_id: int,
@@ -143,7 +143,7 @@ async def registered_count(
     return {"event_id": event_id, "registered": count}
 
 
-@app.get(SITE_SUBADDRESS + "/api/events/{event_id}/registrations/{offset}/{limit}")
+@app.get("/api/events/{event_id}/registrations/{offset}/{limit}")
 async def registered_users(
     request: Request,
     event_id: int,
@@ -172,7 +172,7 @@ async def registered_users(
     }
 
 
-@app.get(SITE_SUBADDRESS + "/api/events")
+@app.get("/api/events")
 async def get_events(request: Request):
     """
     Retrieves all available events from the database and formats them

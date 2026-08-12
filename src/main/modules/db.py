@@ -191,8 +191,6 @@ class DbHandler:
         Returns:
         List of tuples (name, email) of registered users.
         """
-        if not self.acquire_worker():
-            return [("", "")]
 
         if not self.__dbCursor:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
@@ -233,6 +231,7 @@ class DbHandler:
         email: Registered user email
         eventsIds: Array with all IDs to subscribe the user to
         """
+
         if not self.acquire_worker():
             return
 
@@ -300,9 +299,6 @@ class DbHandler:
         Returns:
         List with all events in tuples with the following order: [EVENT_ID, TITLE, HOST, HOURS, DAY, PLACE]
         """
-        if not self.acquire_worker():
-            return [(0, "", "", "", "", "")]
-
         if not self.__dbCursor or not self.__dbConnection:
             print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
             return [(0, "", "", "", "", "")]
@@ -350,7 +346,8 @@ class DbHandler:
 
     def acquire_worker(self) -> bool:
         """
-        Acquires one of the free workers, whose value is stored in the DDBB
+        Acquires one of the free workers, whose value is stored in the DDBB. Use only in
+        methods that require writing operations over the DDBB.
 
         Returns:
         - True if free
