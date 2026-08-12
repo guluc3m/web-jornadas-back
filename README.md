@@ -49,6 +49,12 @@ Y para popular la base de datos con los eventos disponibles:
 uv run populate
 ```
 
+> [!NOTE]
+> El comando completo para rellenar las variables de entorno necesarias es:
+> ```sh
+> GUL_SUBADDRESS=/jornadas GUL_API_TOKEN=<backend_password> uv run start
+> ```
+
 Los datos están todos disponibles en `src/main/populate_table.py`, y en cada ejecución se reemplazan
 los valores con los nuevamente definidos.
 

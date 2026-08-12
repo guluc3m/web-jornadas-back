@@ -1,10 +1,13 @@
 import os
+import secrets
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+import jwt
 import uvicorn
-from fastapi import Cookie, FastAPI, HTTPException, Request, Response, status
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from .modules import db
 
@@ -12,13 +15,18 @@ from .modules import db
 def run_project():
     uvicorn.run("main.main:app", host="0.0.0.0", port=8000, reload=True)
 
+
 # Subaddress must be defined in the format <ADDRESS></SUBADDRESS>
 # gul.uc3m.es</jornadas>
 SITE_SUBADDRESS = os.environ.get("GUL_SUBADDRESS", "")
 # Token that grants access to the dashboard API protected endpoint
-API_TOKEN = os.environ.get("GUL_API_TOKEN", "")
+API_PWD = os.environ.get("GUL_API_TOKEN", "")
 # Max workers for the backend API
 API_WORKERS = int(os.environ.get("MAX_WORKERS", "100"))
+
+# JWT Configuration
+JWT_SECRET = secrets.token_hex(32)
+JWT_ALGORITHM = "HS256"
 
 
 @asynccontextmanager
@@ -56,27 +64,55 @@ app = FastAPI(lifespan=lifespan, root_path=SITE_SUBADDRESS)
 app.frontend("/api", directory="api")
 app.frontend("/register", directory="register")
 
-
-async def check_token():
-    return True
-
-
-@app.get("/token/verify")
-async def verify_token(request: Request):
-    """Checks for valid token stored inside browser"""
-    # TODO: Switch to JWTs
-    session_token = request.cookies.get("session_token")
-
-    return {
-        "stored_token": session_token if session_token else "",
-        "valid_token": session_token == API_TOKEN,
-    }
+# JWT emision required object
+security = HTTPBasic()
 
 
-@app.get("/token/{token}")
-async def deliver_token(token: str, response: Response):
-    response = RedirectResponse(url="/api", status_code=303)
-    response.set_cookie(key="session_token", value=token, httponly=True)
+def verify_jwt_cookie(session_token: Annotated[str | None, Cookie()] = None):
+    """
+    FastAPI dependency that extracts the JWT from the cookie, decodes it,
+    and verifies its validity. Raises 403 if invalid or missing.
+    """
+    if not session_token:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing session token.",
+        )
+    try:
+        payload = jwt.decode(session_token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        return payload
+    except jwt.PyJWTError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or expired session token.",
+        )
+
+
+@app.get("/token")
+async def deliver_token(credentials: Annotated[HTTPBasicCredentials, Depends(security)]):
+    """
+    Triggers a native browser prompt asking for password credentials.
+    Generates a JWT cookie upon valid authentication and redirects to /api.
+    """
+    is_password_valid = secrets.compare_digest(credentials.password, API_PWD)
+
+    if not is_password_valid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect password",
+            # This header forces the browser to display the native login modal
+            headers={"WWW-Authenticate": "Basic"},
+        )
+
+    # Generate JWT payload
+    jwt_payload = {"sub": credentials.username or "admin"}
+    jwt_token = jwt.encode(jwt_payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+    # Redirect to /api with HTTP-only JWT cookie
+    response = RedirectResponse(url="/api", status_code=status.HTTP_303_SEE_OTHER)
+    response.set_cookie(key="session_token", value=jwt_token, httponly=True)
+
+    print("[ LOG ] Token granted to admin client")
 
     return response
 
@@ -133,11 +169,7 @@ async def registered_count(
 
     https://fastapi.tiangolo.com/tutorial/path-params/
     """
-    if not check_token():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid session token.",
-        )
+    verify_jwt_cookie(session_token)
 
     count = request.app.state.dbHandler.retrieve_num_registered(event_id)
     return {"event_id": event_id, "registered": count}
@@ -157,11 +189,7 @@ async def registered_users(
 
     https://fastapi.tiangolo.com/tutorial/query-params/
     """
-    if not check_token():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid session token.",
-        )
+    verify_jwt_cookie(session_token)
 
     rows = request.app.state.dbHandler.retrieve_usrs_registered(event_id, offset, limit)
     return {
