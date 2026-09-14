@@ -1,1 +1,1 @@
-window.APP_CONFIG = { subaddress: "/jornadas" };
+window.APP_CONFIG = { subaddress: "" };

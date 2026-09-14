@@ -1,53 +1,36 @@
 /*
  * Dashboard logic for the GUL Jornadas API landing site.
- *
- * The page is served at <SUBADDRESS>/api/, so relative URLs resolve to:
- *   "../token/verify"                     -> GET  /token/verify
- *   "../token/<token>"                    -> GET  /token/{token}  (delivers the token)
- *   "users/register"                      -> POST /api/users/register
- *   "events/<id>/registrations"           -> GET  /api/events/{id}/registrations
- *   "events/<id>/registrations/count"     -> GET  /api/events/{id}/registrations/count
- *
- * Auth: the token is stored in localStorage and sent on every request as an
- * "Authorization: Bearer <token>" header. The backend rejects any request
- * whose header does not match its API token.
  */
 
-const basePath = window.APP_CONFIG?.subaddress || "";
-
-const show = (el) => el.classList.remove("hidden");
-const hide = (el) => el.classList.add("hidden");
-const get  = (id) => document.getElementById(id);
-
-const TOKEN_KEY = cookieStore.getItem("session_token") || "";
-
 async function checkSession() {
-    // Every protected fetch must carry the token. The backend verifies it.
+    // The session_token cookie is HttpOnly, so JS cannot read it directly.
+    // Instead, we verify the session by hitting a known protected endpoint.
     try {
-        const res = await fetch(
-          "../token/verify", {
-            headers: { Authorization: `Bearer ${access_token}` }
-          }
-        );
-
-        const data = await res.json();
-        return Boolean(data.valid_token);
+        const res = await fetch("events/0/count");
+        if (res.status === 403) return false;
+        return res.ok;
     } catch (err) {
         console.error("Token verification failed:", err);
         return false;
     }
 }
 
+const basePath = window.APP_CONFIG?.subaddress || "";
+
+const show_section = (el) => el.classList.remove("hidden");
+const hide_section = (el) => el.classList.add("hidden");
+const get_element = (id) => document.getElementById(id);
+
 /* ------------------------------------------------------------------ */
-/* Users panel: register a user to events                              */
+/* Users panel: register a user to events                             */
 /* ------------------------------------------------------------------ */
 
 async function registerUser(event) {
     event.preventDefault();
-    const result = get("register-result");
+    const result = get_element("register-result");
     result.textContent = "";
 
-    const events = get("reg-events")
+    const events = get_element("reg-events")
         .value.split(",")
         .map((part) => part.trim())
         .filter((part) => part.length > 0)
@@ -59,17 +42,19 @@ async function registerUser(event) {
     }
 
     try {
-        const res = await fetch("users/register", {
+        // Fix: Route to events/register to match backend
+        const res = await fetch("events/register", {
             method: "POST",
-            headers: authHeaders({ "Content-Type": "application/json" }),
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                name: get("reg-name").value.trim(),
-                email: get("reg-email").value.trim(),
+                name: get_element("reg-name").value.trim(),
+                email: get_element("reg-email").value.trim(),
                 events: events,
             }),
         });
 
-        if (res.status === 401) return handleExpiredSession();
+        // Fix: Backend returns 403 for missing/invalid JWTs
+        if (res.status === 403) return handleExpiredSession();
 
         if (!res.ok) {
             const err = await res.json();
@@ -79,42 +64,43 @@ async function registerUser(event) {
 
         const data = await res.json();
         result.textContent =
-            "Registered " + data.email + " to events [" + data.events.join(", ") + "]";
-        get("register-form").reset();
+            "Registered " +
+            data.email +
+            " to events [" +
+            data.events.join(", ") +
+            "]";
+        get_element("register-form").reset();
     } catch (err) {
         result.textContent = "Request failed: " + err;
     }
 }
 
 /* ------------------------------------------------------------------ */
-/* Events panel: look up registrations                                 */
+/* Events panel: look up registrations                                */
 /* ------------------------------------------------------------------ */
 
 async function lookupEvent(event) {
     event.preventDefault();
-    const countEl = get("lookup-count");
-    const table = get("lookup-table");
-    const rows = get("lookup-rows");
+    const countEl = get_element("lookup-count");
+    const table = get_element("lookup-table");
+    const rows = get_element("lookup-rows");
+    
     countEl.textContent = "";
     rows.innerHTML = "";
-    hide(table);
+    hide_section(table);
 
-    const eventId = get("lookup-event").value;
-    const offset = get("lookup-offset").value || 0;
-    const limit = get("lookup-limit").value || 20;
+    const eventId = get_element("lookup-event").value;
+    const offset = get_element("lookup-offset").value || 0;
+    const limit = get_element("lookup-limit").value || 20;
 
     try {
+        // Fix: Backend expects path parameters (/events/{id}/registrations/{offset}/{limit})
         const [countRes, listRes] = await Promise.all([
-            fetch("events/" + eventId + "/registrations/count", {
-                headers: authHeaders(),
-            }),
-            fetch(
-                "events/" + eventId + "/registrations?offset=" + offset + "&limit=" + limit,
-                { headers: authHeaders() }
-            ),
+            fetch("events/" + eventId + "/count"),
+            fetch("events/" + eventId + "/registrations/" + offset + "/" + limit)
         ]);
 
-        if (countRes.status === 401 || listRes.status === 401) {
+        if (countRes.status === 403 || listRes.status === 403) {
             return handleExpiredSession();
         }
 
@@ -122,8 +108,14 @@ async function lookupEvent(event) {
         const list = await listRes.json();
 
         countEl.textContent =
-            count.registered + " user(s) registered to event " + eventId +
-            " (showing " + list.users.length + " from offset " + list.offset + ")";
+            count.registered +
+            " user(s) registered to event " +
+            eventId +
+            " (showing " +
+            list.users.length +
+            " from offset " +
+            list.offset +
+            ")";
 
         for (const user of list.users) {
             const tr = document.createElement("tr");
@@ -135,47 +127,44 @@ async function lookupEvent(event) {
             rows.appendChild(tr);
         }
 
-        if (list.users.length > 0) show(table);
+        if (list.users.length > 0) show_section(table);
     } catch (err) {
         countEl.textContent = "Request failed: " + err;
     }
 }
 
 /* ------------------------------------------------------------------ */
-/* View switching                                                      */
+/* View switching                                                     */
 /* ------------------------------------------------------------------ */
 
 function handleExpiredSession() {
-    localStorage.removeItem(TOKEN_KEY);
-    hide(get("dashboard-view"));
-    show(get("unauthorized-view"));
+    hide_section(get_element("dashboard-view"));
+    show_section(get_element("unauthorized-view"));
 }
 
 function switchTab(activeTab) {
     const users = activeTab === "users";
-    get("tab-users").classList.toggle("active", users);
-    get("tab-events").classList.toggle("active", !users);
-    (users ? show : hide)(get("panel-users"));
-    (users ? hide : show)(get("panel-events"));
+    get_element("tab-users").classList.toggle("active", users);
+    get_element("tab-events").classList.toggle("active", !users);
+    (users ? show_section : hide_section)(get_element("panel-users"));
+    (users ? hide_section : show_section)(get_element("panel-events"));
 }
 
 /* ------------------------------------------------------------------ */
-/* Init                                                                */
+/* Init                                                               */
 /* ------------------------------------------------------------------ */
 
 document.addEventListener("DOMContentLoaded", async () => {
-    get("register-form").addEventListener("submit", registerUser);
-    get("lookup-form").addEventListener("submit", lookupEvent);
-    get("tab-users").addEventListener("click", () => switchTab("users"));
-    get("tab-events").addEventListener("click", () => switchTab("events"));
+    get_element("register-form").addEventListener("submit", registerUser);
+    get_element("lookup-form").addEventListener("submit", lookupEvent);
+    
+    get_element("tab-users").addEventListener("click", () => switchTab("users"));
+    get_element("tab-events").addEventListener("click", () => switchTab("events"));
 
-    // Pick up a token handed over by the /token/<token> entry link, if any
-    captureTokenFromUrl();
-
-    // Straight to the dashboard when localStorage already holds a valid token
+    // Straight to the dashboard if a valid session exists
     if (await checkSession()) {
-        show(get("dashboard-view"));
+        show_section(get_element("dashboard-view"));
     } else {
-        show(get("unauthorized-view"));
+        show_section(get_element("unauthorized-view"));
     }
 });
