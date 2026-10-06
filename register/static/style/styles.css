@@ -1,0 +1,170 @@
+/*** GLOBAL ***/
+:root {
+    font-family: Geneva_9, cursive;
+}
+
+.title {
+    font-family: Chicago, cursive;
+
+    @media (max-width: 1200px) {
+        font-size: 1.3rem !important;
+    }
+
+    @media (min-width: 1200px) {
+        font-size: 1.6rem !important;
+    }
+}
+
+.title-bar,
+.separator {
+    min-width: 100%;
+}
+
+p,
+.paragraph {
+    font-family: Geneva_9, cursive;
+    font-size: 2rem !important;
+}
+
+.hidden {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+}
+
+.wb-icon {
+    width: 20px;
+    align-content: center;
+}
+
+body > div {
+    margin: 1vh auto !important;
+
+    @media (max-width: 1200px) {
+        width: 90%;
+        margin: 1vh auto;
+    }
+
+    @media (min-width: 1200px) {
+        width: 80%;
+        margin: 2vh auto;
+    }
+}
+
+/*** BODY ***/
+#heading h2, #heading h3{
+    display: flex;
+    margin: 20px auto;
+    align-items: center;
+    justify-content: center;
+}
+
+#heading {
+    margin: 5vh auto;
+}
+
+/* Form */
+.form-inputs {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    margin: 0 auto 40px !important;
+}
+
+.field-row {
+    font-family: Geneva_9, cursive;
+    display: flex;
+    width: 100%;
+    margin: 0 !important;
+    align-items: center;
+    justify-content: center;
+}
+
+.field-row label {
+    min-width: 100px;
+    font-size: 1.2rem;
+}
+
+.field-row input {
+    width: 60%;
+}
+
+/* Events */
+#events-window {
+    width: 80% !important;
+    margin: 0 auto !important;
+    padding: 15px;
+}
+
+.events-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 15px;
+    width: 100%;
+}
+
+@media (max-width: 800px) {
+    .events-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.event-card {
+    padding: 10px;
+    display: flex;
+    box-sizing: border-box;
+    max-width: 80vw !important;
+}
+
+.event-title {
+    font-weight: bold;
+    font-family: Chicago, cursive;
+    margin: 0 0 8px !important;
+}
+
+.event-details {
+    display: flex;
+    flex-direction: column;
+    margin: 10px 8px;
+    cursor: pointer;
+}
+
+.event-details span {
+    margin-top: 5px;
+    margin-bottom: 5px;
+    justify-content: left;
+}
+
+.form-actions {
+    display: flex;
+    justify-content: center;
+    margin-top: 30px;
+}
+
+#btn-submit {
+    font-size: 1.5rem;
+    padding: 10px 30px;
+    margin: 30px auto;
+}
+
+/*** FOOTER ***/
+#footer {
+    margin: 0 auto auto auto;
+}
+
+#footer .dialog-text {
+    font-size: 1.4rem !important;
+    margin-bottom: 8px !important;
+}
+
+#footer p {
+    margin: 0 auto 10px auto;
+    font-size: 1rem;
+}
