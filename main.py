@@ -3,13 +3,18 @@ import os
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import RedirectResponse
 
+import modules.db as db
+
 # Subaddress must be defined in the format <ADDRESS></SUBADDRESS>
 # gul.uc3m.es</jornadas>
 SITE_SUBADDRESS = os.environ.get("GUL_SUBADDRESS", "")
 
-
+# FastAPI object
 app = FastAPI()
 app.frontend(SITE_SUBADDRESS + "/api", directory="api")
+
+# DB handler object
+dbHandler = db.DbHandler("event.db")
 
 
 @app.get(SITE_SUBADDRESS + "/token/{token}")
