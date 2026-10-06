@@ -42,7 +42,7 @@ class DbHandler:
                 self.__usersTable,
             )
 
-            if tableExists.fetchone is None:
+            if tableExists.fetchone() is None:
                 print("[ INFO ] USERS table not found: Created")
                 self.__dbCursor.execute(
                     """
@@ -66,7 +66,7 @@ class DbHandler:
                 self.__eventsTable,
             )
 
-            if tableExists.fetchone is None:
+            if tableExists.fetchone() is None:
                 print("[ INFO ] EVENTS table not found: Created")
                 self.__dbCursor.execute(
                     """
@@ -92,7 +92,7 @@ class DbHandler:
                 self.__registersTable,
             )
 
-            if tableExists.fetchone is None:
+            if tableExists.fetchone() is None:
                 print("[ INFO ] REGISTERS table not found: Created")
                 self.__dbCursor.execute(
                     """
