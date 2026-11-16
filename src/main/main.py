@@ -20,7 +20,8 @@ def run_project():
 # gul.uc3m.es</jornadas>
 SITE_SUBADDRESS = os.environ.get("GUL_SUBADDRESS", "")
 # Token that grants access to the dashboard API protected endpoint
-API_PWD = os.environ.get("GUL_API_TOKEN", "")
+API_USR = os.environ.get("GUL_API_USER", "")
+API_PWD = os.environ.get("GUL_API_PWD", "")
 # Max workers for the backend API
 API_WORKERS = int(os.environ.get("MAX_WORKERS", "100"))
 
@@ -94,9 +95,11 @@ async def deliver_token(credentials: Annotated[HTTPBasicCredentials, Depends(sec
     Triggers a native browser prompt asking for password credentials.
     Generates a JWT cookie upon valid authentication and redirects to /api.
     """
-    is_password_valid = secrets.compare_digest(credentials.password, API_PWD)
+    is_login_valid = secrets.compare_digest(
+        credentials.username, API_USR
+    ) and secrets.compare_digest(credentials.password, API_PWD)
 
-    if not is_password_valid:
+    if not is_login_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect password",
@@ -105,7 +108,7 @@ async def deliver_token(credentials: Annotated[HTTPBasicCredentials, Depends(sec
         )
 
     # Generate JWT payload
-    jwt_payload = {"sub": credentials.username or "admin"}
+    jwt_payload = {"sub": credentials.username}
     jwt_token = jwt.encode(jwt_payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
     # Redirect to /api with HTTP-only JWT cookie
