@@ -35,10 +35,8 @@ SITE_SUBADDRESS = os.environ.get("GUL_SUBADDRESS", "")
 # Token that grants access to the dashboard API protected endpoint
 API_USR = os.environ.get("GUL_API_USER", "")
 API_PWD = os.environ.get("GUL_API_PWD", "")
-if len(API_USR) or len(API_PWD) == 0:
+if len(API_USR) == 0 or len(API_PWD) == 0:
     print("[ ERROR ] API user/password unset, exiting. See `GUL_API_*`", file=sys.stderr)
-    print(API_USR)
-    print(API_PWD)
 
 # Max workers for the backend API
 API_WORKERS = int(os.environ.get("MAX_WORKERS", "100"))
