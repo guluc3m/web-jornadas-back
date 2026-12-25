@@ -77,5 +77,11 @@ Variables de entorno disponibles:
 
 ## Development
 
-Para desarrollar la aplicación, es exactamente lo mismo que para el deploy. Este se actualiza en tiempo real
-con los últimos cambios.
+Para desarrollar la aplicación, es lo mismo que para el deploy, pero puedes activar la recarga automática
+en tiempo real con `GUL_RELOAD=1`:
+
+```sh
+GUL_RELOAD=1 uv run start
+```
+
+En producción `GUL_RELOAD` debe permanecer desactivado (valor por defecto `0`).

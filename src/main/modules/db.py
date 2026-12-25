@@ -2,6 +2,8 @@ import os
 import re
 import sqlite3
 import sys
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from shutil import copy
 
@@ -55,13 +57,23 @@ class DbHandler:
         """
 
         self.dbFile = dbFilename
+        self.__opCount = 0
+        self._lock = threading.RLock()
 
-        self.__dbConnection = sqlite3.connect(self.dbFile)
+        # The connection is shared between request worker threads and the
+        # lifespan shutdown handler, so serialize access with _lock.
+        self.__dbConnection = sqlite3.connect(
+            self.dbFile,
+            timeout=30,
+            check_same_thread=False,
+            isolation_level=None,
+        )
         self.__dbCursor = self.__dbConnection.cursor()
 
-        # Enforce foreign key constraints
+        # Enforce foreign key constraints and wait for concurrent writers
         self.__dbCursor.execute("PRAGMA foreign_keys = ON;")
         self.__dbCursor.execute("PRAGMA journal_mode=WAL;")
+        self.__dbCursor.execute("PRAGMA busy_timeout = 30000;")
 
         # Backup dir for the DDBB
         os.makedirs("backup", exist_ok=True)
@@ -132,6 +144,16 @@ class DbHandler:
                 file=sys.stderr,
             )
 
+    @contextmanager
+    def _worker_slot(self):
+        """Guarantees that every acquired DB worker slot is released."""
+        acquired = self.acquire_worker()
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                self.release_worker()
+
     def retrieve_num_registered(self, eventId: int) -> int:
         """
         Retrieves the amount of users registered to an event.
@@ -142,40 +164,39 @@ class DbHandler:
         Returns:
         Registered users to event.
         """
-        if not self.acquire_worker():
-            return 0
+        with self._lock:
+            with self._worker_slot() as acquired:
+                if not acquired:
+                    return 0
 
-        if not self.__dbCursor:
-            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
-            return 0
+                if not self.__dbCursor:
+                    print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+                    return 0
 
-        try:
-            row = self.__dbCursor.execute(
-                f"""
-                SELECT COUNT(*) AS reg_count
-                FROM {self.registersTable}
-                WHERE event_id = ?;
-                """,
-                (eventId,),
-            ).fetchone()
+                try:
+                    row = self.__dbCursor.execute(
+                        f"""
+                        SELECT COUNT(*) AS reg_count
+                        FROM {self.registersTable}
+                        WHERE event_id = ?;
+                        """,
+                        (eventId,),
+                    ).fetchone()
 
-            registeredUsersCount = row[0] if row else 0
+                    registeredUsersCount = row[0] if row else 0
 
-            print(
-                f"[ INFO ] Found {registeredUsersCount} users registered to event {eventId}"
-            )
+                    print(
+                        f"[ INFO ] Found {registeredUsersCount} users registered to event {eventId}"
+                    )
 
-            return registeredUsersCount
+                    return registeredUsersCount
 
-        except sqlite3.Error as e:
-            print(
-                f"[ ERROR ] SQLITE3 error retrieving registered count: {e}",
-                file=sys.stderr,
-            )
-            return 0
-
-        finally:
-            self.release_worker()
+                except sqlite3.Error as e:
+                    print(
+                        f"[ ERROR ] SQLITE3 error retrieving registered count: {e}",
+                        file=sys.stderr,
+                    )
+                    return 0
 
     def retrieve_usrs_registered(
         self, eventId: int, offset: int, numElements: int
@@ -191,37 +212,38 @@ class DbHandler:
         Returns:
         List of tuples (name, email) of registered users.
         """
+        with self._lock:
+            with self._worker_slot() as acquired:
+                if not acquired:
+                    return []
 
-        if not self.__dbCursor:
-            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
-            return []
+                if not self.__dbCursor:
+                    print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+                    return []
 
-        try:
-            result = self.__dbCursor.execute(
-                f"""
-                SELECT u.name, u.email
-                FROM {self.usersTable} u
-                INNER JOIN {self.registersTable} r ON u.userid = r.userid
-                WHERE r.event_id = ?
-                ORDER BY u.userid
-                LIMIT ? OFFSET ?;
-                """,
-                (eventId, numElements, offset),
-            )
+                try:
+                    result = self.__dbCursor.execute(
+                        f"""
+                        SELECT u.name, u.email
+                        FROM {self.usersTable} u
+                        INNER JOIN {self.registersTable} r ON u.userid = r.userid
+                        WHERE r.event_id = ?
+                        ORDER BY u.userid
+                        LIMIT ? OFFSET ?;
+                        """,
+                        (eventId, numElements, offset),
+                    )
 
-            return result.fetchall()
+                    return result.fetchall()
 
-        except sqlite3.Error as e:
-            print(
-                f"[ ERROR ] SQLITE3 error retrieving registered users: {e}",
-                file=sys.stderr,
-            )
-            return []
+                except sqlite3.Error as e:
+                    print(
+                        f"[ ERROR ] SQLITE3 error retrieving registered users: {e}",
+                        file=sys.stderr,
+                    )
+                    return []
 
-        finally:
-            self.release_worker()
-
-    def register_usr(self, name: str, email: str, eventsIds: list[int]):
+    def register_usr(self, name: str, email: str, eventsIds: list[int]) -> bool:
         """
         Gets the user we want to register, checks if he already registered
         to any other event, and updates the registration accordingly
@@ -230,67 +252,75 @@ class DbHandler:
         name: User real name
         email: Registered user email
         eventsIds: Array with all IDs to subscribe the user to
+
+        Returns:
+        True if the operation completed, False otherwise.
         """
-
-        if not self.acquire_worker():
-            return
-
         emailPattern = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
-        if not self.__dbCursor or not self.__dbConnection:
-            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
-            return
+        with self._lock:
+            if not self.__dbCursor or not self.__dbConnection:
+                print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+                return False
 
-        # sanity check, email format before touching the DB
-        if not emailPattern.match(email):
-            print(f"[ ERROR ] '{email}' doesn't look like a valid email address.")
-            return
+            # sanity check, email format before touching the DB
+            if not emailPattern.match(email):
+                print(f"[ ERROR ] '{email}' doesn't look like a valid email address.")
+                return False
 
-        try:
-            # Use INSERT OR IGNORE because the email is UNIQUE.
-            # If the user already exists, this just does nothing.
-            self.__dbCursor.execute(
-                f"INSERT OR IGNORE INTO {self.usersTable} (email, name) VALUES (?, ?);",
-                (email, name),
-            )
+            with self._worker_slot() as acquired:
+                if not acquired:
+                    print("[ ERROR ] No DB workers available", file=sys.stderr)
+                    return False
 
-            # grab the userid
-            row = self.__dbCursor.execute(
-                f"SELECT userid FROM {self.usersTable} WHERE email = ?;",
-                (email,),
-            ).fetchone()
+                try:
+                    self.__dbConnection.execute("BEGIN IMMEDIATE;")
 
-            if not row:
-                print(f"[ ERROR ] Failed to retrieve user ID for {email}")
-                return
+                    # Use INSERT OR IGNORE because the email is UNIQUE.
+                    # If the user already exists, this just does nothing.
+                    self.__dbCursor.execute(
+                        f"INSERT OR IGNORE INTO {self.usersTable} (email, name) VALUES (?, ?);",
+                        (email, name),
+                    )
 
-            userId = row[0]
+                    # grab the userid
+                    row = self.__dbCursor.execute(
+                        f"SELECT userid FROM {self.usersTable} WHERE email = ?;",
+                        (email,),
+                    ).fetchone()
 
-            # link the user to each event in the list
-            for eventId in eventsIds:
-                # INSERT OR IGNORE handles the case where a user tries
-                # to register for the same event twice.
-                self.__dbCursor.execute(
-                    f"INSERT OR IGNORE INTO {self.registersTable} (userid, event_id) VALUES (?, ?);",
-                    (userId, eventId),
-                )
+                    if not row:
+                        self.__dbConnection.execute("ROLLBACK;")
+                        print(f"[ ERROR ] Failed to retrieve user ID for {email}")
+                        return False
 
-            # Save everything to the disk
-            self.__dbConnection.commit()
-            print(f"[ INFO ] Successfully updated registrations for: {email}")
-            # Si lees esto eres un muerdeantenas
+                    userId = row[0]
 
-            self.__dbConnection.commit()
+                    # link the user to each event in the list
+                    for eventId in eventsIds:
+                        # INSERT OR IGNORE handles the case where a user tries
+                        # to register for the same event twice.
+                        self.__dbCursor.execute(
+                            f"INSERT OR IGNORE INTO {self.registersTable} (userid, event_id) VALUES (?, ?);",
+                            (userId, eventId),
+                        )
 
-        except sqlite3.Error as e:
-            self.__dbConnection.rollback()
-            print(
-                f"[ ERROR ] Something went sideways while registering the user: {e}",
-                file=sys.stderr,
-            )
+                    # Save everything to the disk
+                    self.__dbConnection.execute("COMMIT;")
+                    print(f"[ INFO ] Successfully updated registrations for: {email}")
+                    # Si lees esto eres un muerdeantenas
+                    return True
 
-        finally:
-            self.release_worker()
+                except sqlite3.Error as e:
+                    try:
+                        self.__dbConnection.execute("ROLLBACK;")
+                    except sqlite3.Error:
+                        pass
+                    print(
+                        f"[ ERROR ] Something went sideways while registering the user: {e}",
+                        file=sys.stderr,
+                    )
+                    return False
 
     def retrieve_events(self) -> list[tuple[int, str, str, str, str, str]]:
         """
@@ -299,84 +329,93 @@ class DbHandler:
         Returns:
         List with all events in tuples with the following order: [EVENT_ID, TITLE, HOST, HOURS, DAY, PLACE]
         """
-        if not self.__dbCursor or not self.__dbConnection:
-            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
-            return [(0, "", "", "", "", "")]
+        with self._lock:
+            with self._worker_slot() as acquired:
+                if not acquired:
+                    return [(0, "", "", "", "", "")]
 
-        try:
-            result = self.__dbCursor.execute(f"SELECT * FROM {self.eventsTable}")
+                if not self.__dbCursor or not self.__dbConnection:
+                    print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+                    return [(0, "", "", "", "", "")]
 
-            # List comprenhension on the fetched data of the table, using the schema defined in the docstrings
-            return [
-                (
-                    int(event_id),
-                    str(event_name),
-                    str(speaker_name),
-                    f"{t_init[:1]}:{t_init[2:]} - {t_end[:1]}:{t_end[2:]}",
-                    str(day),
-                    str(place),
-                )
-                for (
-                    event_id,
-                    event_name,
-                    speaker_name,
-                    place,
-                    day,
-                    t_init,
-                    t_end,
-                ) in result.fetchall()
-            ]
+                try:
+                    result = self.__dbCursor.execute(
+                        f"SELECT * FROM {self.eventsTable}"
+                    )
 
-        except sqlite3.Error as e:
-            self.__dbConnection.rollback()
-            print("[ ERROR ] Failed to retrieve data from database", file=sys.stderr)
+                    # List comprenhension on the fetched data of the table, using the schema defined in the docstrings
+                    return [
+                        (
+                            int(event_id),
+                            str(event_name),
+                            str(speaker_name),
+                            f"{t_init[:1]}:{t_init[2:]} - {t_end[:1]}:{t_end[2:]}",
+                            str(day),
+                            str(place),
+                        )
+                        for (
+                            event_id,
+                            event_name,
+                            speaker_name,
+                            place,
+                            day,
+                            t_init,
+                            t_end,
+                        ) in result.fetchall()
+                    ]
 
-            return [(0, "", "", "", "", "")]
-
-        finally:
-            self.release_worker()
+                except sqlite3.Error as e:
+                    print(
+                        "[ ERROR ] Failed to retrieve data from database",
+                        file=sys.stderr,
+                    )
+                    return [(0, "", "", "", "", "")]
 
     def close(self):
         """Commits any pending changes and closes the database connection."""
-        if self.__dbConnection:
-            self.__dbConnection.commit()
-            self.__dbConnection.close()
-            self.__dbConnection = None
-            self.__dbCursor = None
+        with self._lock:
+            if self.__dbConnection:
+                self.__dbConnection.commit()
+                self.__dbConnection.close()
+                self.__dbConnection = None
+                self.__dbCursor = None
 
     def acquire_worker(self) -> bool:
         """
-        Acquires one of the free workers, whose value is stored in the DDBB. Use only in
-        methods that require writing operations over the DDBB.
+        Acquires one of the free workers, whose value is stored in the DDBB.
 
         Returns:
         - True if free
         - False if all occupied
         """
+        with self._lock:
+            if not self.__dbCursor or not self.__dbConnection:
+                print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+                return False
 
-        if not self.__dbCursor or not self.__dbConnection:
-            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
-            return False
+            # Periodic backup every __opIter operations
+            if self.__opCount % self.__opIter == 0:
+                copy(
+                    f"./{self.dbFile}",
+                    f"./backup/{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}.db",
+                )
+            self.__opCount = (self.__opCount + 1) % self.__opIter
 
-        # Check atribute for backup creation
-        if self.__opCount % self.__opIter == 0:
-            copy(
-                f"./{self.dbFile}",
-                f"./backup/{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}.db",
-            )
-            self.__opCount %= self.__opIter
-        else:
-            self.__opCount += 1
-
-        self.__dbCursor.execute(
-            f"""
-            UPDATE {self.stateTable}
-            SET value = value - 1
-            WHERE key = 'workers' AND value > 0;
-            """
-        )
-
-        return self.__dbCursor.rowcount != 0
+            try:
+                self.__dbCursor.execute(
+                    f"""
+                    UPDATE {self.stateTable}
+                    SET value = value - 1
+                    WHERE key = 'workers' AND value > 0;
+                    """
+                )
+                return self.__dbCursor.rowcount != 0
+            except sqlite3.Error as e:
+                print(
+                    f"[ ERROR ] SQLITE3 error acquiring worker slot: {e}",
+                    file=sys.stderr,
+                )
+                return False
 
     def release_worker(self) -> bool:
         """
@@ -385,16 +424,22 @@ class DbHandler:
         Returns:
         - True
         """
+        with self._lock:
+            if not self.__dbCursor or not self.__dbConnection:
+                print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
+                return False
 
-        if not self.__dbCursor or not self.__dbConnection:
-            print("[ ERROR ] DB cursor not initialized", file=sys.stderr)
-            return False
-
-        self.__dbCursor.execute(
-            f"UPDATE {self.stateTable} SET value = value + 1 WHERE key = 'workers';"
-        )
-
-        return True
+            try:
+                self.__dbCursor.execute(
+                    f"UPDATE {self.stateTable} SET value = value + 1 WHERE key = 'workers';"
+                )
+                return True
+            except sqlite3.Error as e:
+                print(
+                    f"[ ERROR ] SQLITE3 error releasing worker slot: {e}",
+                    file=sys.stderr,
+                )
+                return False
 
     @staticmethod
     def populate_table(

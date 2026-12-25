@@ -1,11 +1,18 @@
+import json
 import os
+import re
 import secrets
+import threading
+import time
+from collections import deque
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 import jwt
 import uvicorn
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, status
+import sys
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Path, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
@@ -13,7 +20,13 @@ from .modules import db
 
 
 def run_project():
-    uvicorn.run("main.main:app", host="0.0.0.0", port=8000, reload=True)
+    reload_enabled = os.environ.get("GUL_RELOAD", "0").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    uvicorn.run("main.main:app", host="0.0.0.0", port=8000, reload=reload_enabled)
 
 
 # Subaddress must be defined in the format <ADDRESS></SUBADDRESS>
@@ -22,12 +35,136 @@ SITE_SUBADDRESS = os.environ.get("GUL_SUBADDRESS", "")
 # Token that grants access to the dashboard API protected endpoint
 API_USR = os.environ.get("GUL_API_USER", "")
 API_PWD = os.environ.get("GUL_API_PWD", "")
+if len(API_USR) or len(API_PWD) == 0:
+    print("[ ERROR ] API user/password unset, exiting. See `GUL_API_*`", file=sys.stderr)
+
 # Max workers for the backend API
 API_WORKERS = int(os.environ.get("MAX_WORKERS", "100"))
 
 # JWT Configuration
 JWT_SECRET = secrets.token_hex(32)
 JWT_ALGORITHM = "HS256"
+
+# Public registration input and abuse limits
+MAX_REGISTRATION_BODY_BYTES = 16 * 1024
+MAX_NAME_LENGTH = 200
+MAX_EMAIL_LENGTH = 254
+MAX_EVENTS_PER_REGISTRATION = 50
+MAX_EVENT_ID = 1000
+EMAIL_PATTERN = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+
+
+def _env_positive_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name, str(default))))
+    except ValueError:
+        return default
+
+
+def _env_positive_float(name: str, default: float) -> float:
+    try:
+        return max(1.0, float(os.environ.get(name, str(default))))
+    except ValueError:
+        return default
+
+
+REGISTER_RATE_LIMIT = _env_positive_int("GUL_REGISTER_RATE_LIMIT", 30)
+REGISTER_RATE_WINDOW = _env_positive_float("GUL_REGISTER_RATE_WINDOW", 60.0)
+
+
+class SlidingWindowRateLimiter:
+    """Small bounded in-memory per-client rate limiter."""
+
+    def __init__(
+        self, max_requests: int, window_seconds: float, max_keys: int = 4096
+    ):
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.max_keys = max_keys
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+        self._last_cleanup = time.monotonic()
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            should_cleanup = (
+                now - self._last_cleanup >= self.window_seconds
+                or (key not in self._hits and len(self._hits) >= self.max_keys)
+            )
+            if should_cleanup:
+                self._cleanup(cutoff)
+                self._last_cleanup = now
+                if key not in self._hits and len(self._hits) >= self.max_keys:
+                    return False
+
+            hits = self._hits.get(key)
+            if hits is None:
+                hits = deque()
+                self._hits[key] = hits
+
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+
+            if len(hits) >= self.max_requests:
+                return False
+
+            hits.append(now)
+            return True
+
+    def _cleanup(self, cutoff: float) -> None:
+        for key in list(self._hits):
+            hits = self._hits[key]
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            if not hits:
+                del self._hits[key]
+
+
+registration_rate_limiter = SlidingWindowRateLimiter(
+    REGISTER_RATE_LIMIT, REGISTER_RATE_WINDOW
+)
+
+
+async def _read_limited_json(request: Request, max_bytes: int):
+    """Reads and parses a JSON body while enforcing a maximum byte size."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_length = int(content_length)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid Content-Length header",
+            ) from None
+        if declared_length < 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid Content-Length header",
+            )
+        if declared_length > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Request body is too large",
+            )
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Request body is too large",
+            )
+        body.extend(chunk)
+
+    try:
+        return json.loads(bytes(body))
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Request body must be valid JSON",
+        ) from None
 
 
 @asynccontextmanager
@@ -115,7 +252,7 @@ async def deliver_token(credentials: Annotated[HTTPBasicCredentials, Depends(sec
     response = RedirectResponse(url="/api", status_code=status.HTTP_303_SEE_OTHER)
     response.set_cookie(key="session_token", value=jwt_token, httponly=True)
 
-    print("[ LOG ] Token granted to admin client")
+    print("[ INFO ] Token granted to admin client")
 
     return response
 
@@ -127,43 +264,97 @@ async def register_user(request: Request):
     DbHandler.register_usr(name, email, eventsIds).
 
     Expected JSON body: {"name": str, "email": str, "events": [int, ...]}
-    https://fastapi.tiangolo.com/reference/request/ (Request.json)
     """
-    try:
-        payload = await request.json()
-    except ValueError:
+    client_host = request.client.host if request.client else "unknown"
+    if not registration_rate_limiter.allow(client_host):
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Request body must be valid JSON",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many registration attempts, please try again later",
+            headers={"Retry-After": str(int(REGISTER_RATE_WINDOW))},
         )
 
-    name = payload.get("name", "").strip()
-    email = payload.get("email", "").strip()
-    events = payload.get("events", [])
+    payload = await _read_limited_json(request, MAX_REGISTRATION_BODY_BYTES)
 
-    if not name or not email or not isinstance(events, list):
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Request body must be a JSON object",
+        )
+
+    name = payload.get("name")
+    email = payload.get("email")
+    events = payload.get("events")
+
+    if (
+        not isinstance(name, str)
+        or not isinstance(email, str)
+        or not isinstance(events, list)
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Body must contain 'name', 'email' and an 'events' list",
         )
 
-    try:
-        eventsIds = [int(eventId) for eventId in events]
-    except TypeError, ValueError:
+    name = name.strip()
+    email = email.strip()
+
+    if not name or not email:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="'events' must be a list of integer event IDs",
+            detail="Body must contain non-empty 'name' and 'email'",
         )
 
-    request.app.state.dbHandler.register_usr(name, email, eventsIds)
+    if len(name) > MAX_NAME_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"'name' must be at most {MAX_NAME_LENGTH} characters",
+        )
+
+    if len(email) > MAX_EMAIL_LENGTH or not EMAIL_PATTERN.fullmatch(email):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="'email' must be a valid email address",
+        )
+
+    if len(events) > MAX_EVENTS_PER_REGISTRATION:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"'events' must contain at most {MAX_EVENTS_PER_REGISTRATION} entries",
+        )
+
+    eventsIds = []
+    seen_event_ids = set()
+    for eventId in events:
+        if isinstance(eventId, bool) or not isinstance(eventId, int):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="'events' must be a list of integer event IDs",
+            )
+        if eventId < 0 or eventId > MAX_EVENT_ID:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Event IDs must be between 0 and {MAX_EVENT_ID}",
+            )
+        if eventId not in seen_event_ids:
+            seen_event_ids.add(eventId)
+            eventsIds.append(eventId)
+
+    success = await run_in_threadpool(
+        request.app.state.dbHandler.register_usr, name, email, eventsIds
+    )
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Registration could not be processed, please try again later",
+        )
 
     return {"name": name, "email": email, "events": eventsIds}
 
 
 @app.get("/api/events/{event_id}/count")
-async def registered_count(
+def registered_count(
     request: Request,
-    event_id: int,
+    event_id: Annotated[int, Path(ge=0)],
     session_token: Annotated[str | None, Cookie()] = None,
 ):
     """
@@ -179,11 +370,11 @@ async def registered_count(
 
 
 @app.get("/api/events/{event_id}/registrations/{offset}/{limit}")
-async def registered_users(
+def registered_users(
     request: Request,
-    event_id: int,
-    offset: int = 0,
-    limit: int = 10,
+    event_id: Annotated[int, Path(ge=0)],
+    offset: Annotated[int, Path(ge=0)],
+    limit: Annotated[int, Path(ge=1, le=100)],
     session_token: Annotated[str | None, Cookie()] = None,
 ):
     """
@@ -204,7 +395,7 @@ async def registered_users(
 
 
 @app.get("/api/events")
-async def get_events(request: Request):
+def get_events(request: Request):
     """
     Retrieves all available events from the database and formats them
     as a JSON array for the frontend to render dynamically.

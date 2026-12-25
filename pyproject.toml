@@ -3,7 +3,7 @@ name = "jornadas-back"
 version = "0.1.0"
 description = "Grupo de Usuarios de Linux UC3M Jornadas Técnicas backend para el registro de usuarios a los distintos eventos."
 authors = [
-    { name = "Jorge Adrian Saghin Dudulea", email = "zanajorgesaghin@gmail.com" },
+    { name = "Jorge Adrian Saghin Dudulea", email = "zana@sdx14.net" },
 ]
 readme = "README.md"
 requires-python = ">=3.14"
