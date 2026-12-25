@@ -37,6 +37,8 @@ API_USR = os.environ.get("GUL_API_USER", "")
 API_PWD = os.environ.get("GUL_API_PWD", "")
 if len(API_USR) or len(API_PWD) == 0:
     print("[ ERROR ] API user/password unset, exiting. See `GUL_API_*`", file=sys.stderr)
+    print(API_USR)
+    print(API_PWD)
 
 # Max workers for the backend API
 API_WORKERS = int(os.environ.get("MAX_WORKERS", "100"))
@@ -75,9 +77,7 @@ REGISTER_RATE_WINDOW = _env_positive_float("GUL_REGISTER_RATE_WINDOW", 60.0)
 class SlidingWindowRateLimiter:
     """Small bounded in-memory per-client rate limiter."""
 
-    def __init__(
-        self, max_requests: int, window_seconds: float, max_keys: int = 4096
-    ):
+    def __init__(self, max_requests: int, window_seconds: float, max_keys: int = 4096):
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self.max_keys = max_keys
@@ -89,9 +89,8 @@ class SlidingWindowRateLimiter:
         now = time.monotonic()
         cutoff = now - self.window_seconds
         with self._lock:
-            should_cleanup = (
-                now - self._last_cleanup >= self.window_seconds
-                or (key not in self._hits and len(self._hits) >= self.max_keys)
+            should_cleanup = now - self._last_cleanup >= self.window_seconds or (
+                key not in self._hits and len(self._hits) >= self.max_keys
             )
             if should_cleanup:
                 self._cleanup(cutoff)
@@ -122,9 +121,7 @@ class SlidingWindowRateLimiter:
                 del self._hits[key]
 
 
-registration_rate_limiter = SlidingWindowRateLimiter(
-    REGISTER_RATE_LIMIT, REGISTER_RATE_WINDOW
-)
+registration_rate_limiter = SlidingWindowRateLimiter(REGISTER_RATE_LIMIT, REGISTER_RATE_WINDOW)
 
 
 async def _read_limited_json(request: Request, max_bytes: int):
@@ -160,7 +157,7 @@ async def _read_limited_json(request: Request, max_bytes: int):
 
     try:
         return json.loads(bytes(body))
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Request body must be valid JSON",
@@ -285,11 +282,7 @@ async def register_user(request: Request):
     email = payload.get("email")
     events = payload.get("events")
 
-    if (
-        not isinstance(name, str)
-        or not isinstance(email, str)
-        or not isinstance(events, list)
-    ):
+    if not isinstance(name, str) or not isinstance(email, str) or not isinstance(events, list):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Body must contain 'name', 'email' and an 'events' list",
