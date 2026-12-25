@@ -56,6 +56,13 @@ uv run populate
 > GUL_SUBADDRESS=/jornadas GUL_API_USER=<backend_user> GUL_API_PWD=<backend_password> uv run start
 > ```
 
+> [!TIP]
+> En caso de tener un .env con las variables de entorno:
+>
+> ```sh
+> export $(cat .env | xargs) && uv run start
+> ```
+
 Los datos están todos disponibles en `src/main/populate_table.py`, y en cada ejecución se reemplazan
 los valores con los nuevamente definidos.
 
